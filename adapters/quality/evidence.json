@@ -25,7 +25,7 @@
           "video": "verified",
           "browser": "160.0.8195.19",
           "frames": 28,
-          "video_sha256": "7b911318414526cb828b1910bf29ffb27ec77ca78fd227b20097986bd9ad7dd7"
+          "video_digest": "sha256:7b911318414526cb828b1910bf29ffb27ec77ca78fd227b20097986bd9ad7dd7"
         },
         "matches_expected": true
       },
