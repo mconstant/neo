@@ -57,3 +57,24 @@ Feature: Manage a release from a scoped mobile or spoken command
     Given two verified releases and separate persistent user data
     When the maintainer names the current and previous release for recovery
     Then the reader serves the first artifact and user data is unchanged
+
+  Scenario: A stop arriving during publication takes effect at the transaction boundary
+    Given a queued eligible promotion
+    When the stop arrives while the worker is checking the running bytes
+    Then the reader sees a whole release and subsequent work is blocked within two seconds
+
+  Scenario: A corrupt stored artifact blocks publication
+    Given a queued eligible promotion
+    When a storage fault changes the candidate bytes
+    Then the worker reports a digest mismatch without changing the active release
+
+  Scenario: A caller can inspect an immutable candidate before promotion
+    Given an eligible release candidate
+    When the maintainer inspects candidate one
+    Then the candidate report identifies the bytes, revision, checks and intended environment
+    And the isolated reader has no active release
+
+  Scenario: A policy cannot bind a running instance to a different project
+    Given a queued eligible promotion
+    When a policy is mistakenly copied from another project
+    Then the controller refuses to recover old work into that project

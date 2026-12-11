@@ -1,0 +1,107 @@
+{
+  "environment": "isolated synthetic local-demo",
+  "builds": {
+    "blue": {
+      "candidate": "blue",
+      "configuration": "2d456e6c61cf12062a03bddc96e3dc481461cf5c9377ba6f190c1f059e7757f3",
+      "gates": {
+        "readback": "passed",
+        "schema": "passed"
+      },
+      "sha256": "9cdaf07ade45b45191930c0b40e15c8964c26b402eb719d60c69c41cbda06ddb",
+      "source": "cf1be8dc0bcd03bc930ae617a890f405868f1430"
+    },
+    "green": {
+      "candidate": "green",
+      "configuration": "2d456e6c61cf12062a03bddc96e3dc481461cf5c9377ba6f190c1f059e7757f3",
+      "gates": {
+        "readback": "passed",
+        "schema": "passed"
+      },
+      "sha256": "a5361de7f7a0b410c3fcd4e8a0707040aded535cfcfc1f9ad4bbddba64b70a17",
+      "source": "5ea51eb00c2163de661c3ac987d99077251080cd"
+    }
+  },
+  "operations": [
+    {
+      "action": "promote",
+      "actor": "uid-1001",
+      "candidate": {
+        "configuration": "2d456e6c61cf12062a03bddc96e3dc481461cf5c9377ba6f190c1f059e7757f3",
+        "environment": "local-demo",
+        "evidence": "candidate/blue",
+        "gates": {
+          "readback": "passed",
+          "schema": "passed"
+        },
+        "name": "blue",
+        "project": "home",
+        "sha256": "9cdaf07ade45b45191930c0b40e15c8964c26b402eb719d60c69c41cbda06ddb",
+        "source": "cf1be8dc0bcd03bc930ae617a890f405868f1430"
+      },
+      "evidence": "operation/57fa7ad9b3804785bd53eee2f2f9fd88",
+      "id": "57fa7ad9b3804785bd53eee2f2f9fd88",
+      "phrase": "promote blue in home local-demo",
+      "previous": null,
+      "reason": "",
+      "request_key": "deliver-blue",
+      "state": "released",
+      "target": "blue"
+    },
+    {
+      "action": "promote",
+      "actor": "uid-1001",
+      "candidate": {
+        "configuration": "2d456e6c61cf12062a03bddc96e3dc481461cf5c9377ba6f190c1f059e7757f3",
+        "environment": "local-demo",
+        "evidence": "candidate/green",
+        "gates": {
+          "readback": "passed",
+          "schema": "passed"
+        },
+        "name": "green",
+        "project": "home",
+        "sha256": "a5361de7f7a0b410c3fcd4e8a0707040aded535cfcfc1f9ad4bbddba64b70a17",
+        "source": "5ea51eb00c2163de661c3ac987d99077251080cd"
+      },
+      "evidence": "operation/34ed54bd47a541229b9cc0849d2a212e",
+      "id": "34ed54bd47a541229b9cc0849d2a212e",
+      "phrase": "promote green in home local-demo",
+      "previous": "blue",
+      "reason": "",
+      "request_key": "deliver-green",
+      "state": "released",
+      "target": "green"
+    },
+    {
+      "action": "rollback",
+      "actor": "uid-1001",
+      "candidate": {
+        "configuration": "2d456e6c61cf12062a03bddc96e3dc481461cf5c9377ba6f190c1f059e7757f3",
+        "environment": "local-demo",
+        "evidence": "candidate/blue",
+        "gates": {
+          "readback": "passed",
+          "schema": "passed"
+        },
+        "name": "blue",
+        "project": "home",
+        "sha256": "9cdaf07ade45b45191930c0b40e15c8964c26b402eb719d60c69c41cbda06ddb",
+        "source": "cf1be8dc0bcd03bc930ae617a890f405868f1430"
+      },
+      "evidence": "operation/da43563327514f02a96e620b0e9c7c1e",
+      "id": "da43563327514f02a96e620b0e9c7c1e",
+      "phrase": "roll back green to blue in home local-demo",
+      "previous": "green",
+      "reason": "",
+      "request_key": "recover-blue",
+      "state": "released",
+      "target": "blue"
+    }
+  ],
+  "restored_sha256": "9cdaf07ade45b45191930c0b40e15c8964c26b402eb719d60c69c41cbda06ddb",
+  "user_data_before": "f7a6bd63e3bc53fa4a97911cb02f644322f86d3723fe7eeec721dcff31ae7be9",
+  "user_data_after": "f7a6bd63e3bc53fa4a97911cb02f644322f86d3723fe7eeec721dcff31ae7be9",
+  "restored_from_backup": true,
+  "active": "blue"
+}

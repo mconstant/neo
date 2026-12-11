@@ -1,0 +1,314 @@
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from behave import given, when, then
+import controller as ctl
+
+
+def git(c, *args):
+    return subprocess.check_output(["git", "-C", str(c.repo), *args], stderr=subprocess.DEVNULL).decode().strip()
+
+
+def save_policy(c):
+    path = c.root / "policy.json"
+    path.write_text(json.dumps(c.policy))
+    path.chmod(0o600)
+
+
+def build(c, name, body):
+    (c.repo / "bulletin.json").write_bytes(body)
+    git(c, "add", "bulletin.json")
+    git(c, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", name)
+    sha = git(c, "rev-parse", "HEAD")
+    result = ctl.stage(c.root, name, sha)
+    c.expected[name] = (body, sha, result["sha256"])
+    return result
+
+
+def promotion(c, name="one", key="phone-1"):
+    return ctl.request(c.root, key, f"promote {name} in home local-demo")
+
+
+def denied(fn):
+    try:
+        fn()
+    except ctl.Denied as exc:
+        return str(exc)
+    raise AssertionError("expected explicit denial")
+
+
+@given("a personal test project with standing local release authority")
+def personal(c):
+    c.root = c.tmp / "controller"
+    c.root.mkdir(mode=0o700)
+    c.repo = c.tmp / "source"
+    c.repo.mkdir()
+    git(c, "init", "-q")
+    c.policy = {"version": 1, "project": "home", "environment": "local-demo",
+                "repository": str(c.repo), "asset": "bulletin.json", "enabled": True,
+                "grants": {ctl.actor(): sorted(ctl.ACTIONS)}, "required": ["schema", "readback"],
+                "checks": {"schema": "enabled", "readback": "enabled"}}
+    c.expected = {}
+    save_policy(c)
+
+
+@given("an eligible release candidate")
+def eligible(c):
+    result = build(c, "one", b'{"message":"Version one"}\n')
+    assert all(value == "passed" for value in result["gates"].values())
+
+
+@when("the same fully specified promotion arrives twice")
+def twice(c):
+    with ThreadPoolExecutor(2) as pool:
+        c.receipts = list(pool.map(lambda _: promotion(c), range(2)))
+
+
+@then("the responses identify one queued operation")
+def one_operation(c):
+    assert c.receipts[0] == c.receipts[1]
+    c.job = c.receipts[0]
+    assert c.job["state"] == "queued"
+    assert len(ctl.inspect(c.root)["operations"]) == 1
+    assert "delivery key reused" in denied(lambda: promotion(c, "two"))
+
+
+@when("a worker publishes that operation")
+def publish(c):
+    c.done = ctl.work(c.root, c.job["id"])
+    assert c.done["state"] == "released"
+
+
+@then("the isolated reader serves the exact tested bytes")
+def read_artifact(c):
+    assert ctl.run(c.root) == c.expected["one"][0]
+
+
+@then("its status links the verified release to the source and checks")
+def status(c):
+    row = ctl.inspect(c.root, c.job["id"])
+    assert row["state"] == "released"
+    assert row["evidence"] == f"operation/{c.job['id']}"
+    assert row["candidate"]["source"] == c.expected["one"][1]
+    assert row["candidate"]["sha256"] == c.expected["one"][2]
+    assert row["candidate"]["gates"] == {"schema":"passed", "readback":"passed"}
+
+
+@when('the controller hears "{phrase}"')
+def hear(c, phrase):
+    assert "ambiguous" in denied(lambda: ctl.request(c.root, "heard", phrase))
+
+
+@then("the request is rejected without creating work")
+@then("neither request creates work")
+def no_work(c):
+    assert not ctl.inspect(c.root)["operations"]
+
+
+@when("a request substitutes an actor or a different target environment")
+def wrong_scope(c):
+    assert denied(lambda: ctl.request(c.root, "wrong", "as owner promote one in home local-demo"))
+    assert denied(lambda: ctl.request(c.root, "wrong", "promote one in home production"))
+    assert denied(lambda: ctl.request(c.root, "wrong", "promote one in other local-demo"))
+    perms = c.policy["grants"].pop(ctl.actor())
+    c.policy["grants"]["uid-0"] = perms
+    if ctl.actor() == "uid-0":
+        c.policy["grants"] = {"uid-1": perms}
+    save_policy(c)
+    assert "outside" in denied(lambda: promotion(c))
+    c.policy["grants"] = {ctl.actor(): perms}
+    save_policy(c)
+
+
+@given("a candidate with a {state} required check")
+def candidate_gate(c, state):
+    body = b'{"message":123}\n' if state == "failed" else b'{"message":"ok"}\n'
+    if state == "missing":
+        c.policy["required"].append("independent-review")
+    elif state in ("not_applicable", "disabled"):
+        c.policy["checks"]["schema"] = state
+    save_policy(c)
+    result = build(c, "one", body)
+    assert state in result["gates"].values()
+
+
+@when("the maintainer requests promotion")
+def promote(c):
+    c.job = promotion(c)
+
+
+@then("the decision is blocked with a specific {state} gate")
+def blocked_gate(c, state):
+    assert c.job["state"] == "blocked"
+    assert c.job["reason"].endswith(": " + state), c.job
+
+
+@then("the isolated reader has no active release")
+def empty(c):
+    assert "no active release" in denied(lambda: ctl.run(c.root))
+
+
+@given("a queued eligible promotion")
+def queue(c):
+    eligible(c)
+    promote(c)
+    assert c.job["state"] == "queued"
+
+
+@when("the worker exits during the release transaction")
+def crash(c):
+    # Crash at the post-switch read, before the transaction commits.
+    program = """import os,sys
+from pathlib import Path
+import controller
+controller.active_bytes = lambda db: os._exit(42)
+controller.work(Path(sys.argv[1]), sys.argv[2])"""
+    run = subprocess.run([sys.executable, "-c", program, str(c.root), c.job["id"]],
+                         cwd=Path(ctl.__file__).parent)
+    assert run.returncode == 42
+    empty(c)
+
+
+@then("the operation can be completed once by a fresh worker")
+def resume(c):
+    assert ctl.work(c.root, c.job["id"])["state"] == "released"
+    assert ctl.work(c.root, c.job["id"])["state"] == "released"
+    s = ctl.inspect(c.root)
+    assert s["active"] == "one" and s["previous"] is None and len(s["operations"]) == 1
+
+
+@when("the maintainer cancels that operation")
+def cancel(c):
+    command = f"cancel {c.job['id']} in home local-demo"
+    assert ctl.request(c.root, "cancel-1", command)["state"] == "verified"
+
+
+@then("worker execution and redelivery leave it cancelled")
+def still_cancelled(c):
+    assert ctl.work(c.root, c.job["id"])["state"] == "cancelled"
+    assert promotion(c)["state"] == "cancelled"
+    empty(c)
+
+
+@when("promotion authority is revoked before execution")
+def revoke(c):
+    c.policy["grants"][ctl.actor()].remove("promote")
+    save_policy(c)
+
+
+@then("the worker blocks the promotion")
+def worker_blocks(c):
+    outcome = ctl.work(c.root, c.job["id"])
+    assert outcome["state"] == "blocked" and "authority" in outcome["reason"]
+    empty(c)
+
+
+@when("the maintainer stops local releases")
+def stop(c):
+    start = time.monotonic()
+    assert ctl.request(c.root, "stop-1", "stop releases in home local-demo")["state"] == "verified"
+    assert time.monotonic() - start < 2.0
+
+
+@then("queued and new promotions are blocked")
+def stopped(c):
+    assert ctl.work(c.root, c.job["id"])["state"] == "blocked"
+    assert promotion(c, key="phone-2")["state"] == "blocked"
+
+
+@given("two verified releases and separate persistent user data")
+def two_releases(c):
+    queue(c)
+    publish(c)
+    c.user_data = c.tmp / "user-data"
+    c.user_data.write_bytes(b"fixture-data-v1")
+    build(c, "two", b'{"message":"Version two"}\n')
+    c.job = promotion(c, "two", "phone-2")
+    publish(c)
+    assert ctl.run(c.root) == c.expected["two"][0]
+
+
+@when("the maintainer names the current and previous release for recovery")
+def recover(c):
+    c.job = ctl.request(c.root, "recover", "roll back two to one in home local-demo")
+    publish(c)
+
+
+@then("the reader serves the first artifact and user data is unchanged")
+def recovered(c):
+    read_artifact(c)
+    assert c.user_data.read_bytes() == b"fixture-data-v1"
+    assert ctl.inspect(c.root)["previous"] == "two"
+
+
+@when("the stop arrives while the worker is checking the running bytes")
+def concurrent_stop(c):
+    import threading
+    from unittest.mock import patch
+
+    switching = threading.Event()
+    boundary = threading.Event()
+    real_reader = ctl.active_bytes
+
+    def pause_at_boundary(db):
+        switching.set()
+        assert boundary.wait(0.5)
+        return real_reader(db)
+
+    with patch.object(ctl, "active_bytes", pause_at_boundary), ThreadPoolExecutor(2) as pool:
+        worker = pool.submit(ctl.work, c.root, c.job["id"])
+        assert switching.wait(0.5)
+        start = time.monotonic()
+        stopper = pool.submit(ctl.request, c.root, "stop-1", "stop releases in home local-demo")
+        boundary.set()
+        assert worker.result(timeout=2)["state"] == "released"
+        assert stopper.result(timeout=2)["state"] == "verified"
+        c.stop_latency = time.monotonic() - start
+
+
+@then("the reader sees a whole release and subsequent work is blocked within two seconds")
+def concurrent_boundary(c):
+    assert c.stop_latency < 2
+    assert ctl.run(c.root) == c.expected["one"][0]
+    assert promotion(c, key="phone-2")["state"] == "blocked"
+
+
+@when("a storage fault changes the candidate bytes")
+def corrupt(c):
+    with ctl.transaction(c.root) as (db, _):
+        db.execute("UPDATE candidate SET content=? WHERE name='one'", (b'{"message":"other"}',))
+
+
+@then("the worker reports a digest mismatch without changing the active release")
+def detects_corruption(c):
+    result = ctl.work(c.root, c.job["id"])
+    assert result["state"] == "blocked" and "digest mismatch" in result["reason"]
+    empty(c)
+
+
+@when("the maintainer inspects candidate one")
+def inspect_one(c):
+    c.report = ctl.inspect_candidate(c.root, "one")
+
+
+@then("the candidate report identifies the bytes, revision, checks and intended environment")
+def check_report(c):
+    assert c.report["source"] == c.expected["one"][1]
+    assert c.report["sha256"] == c.expected["one"][2]
+    assert c.report["environment"] == "local-demo" and c.report["project"] == "home"
+    assert set(c.report["gates"].values()) == {"passed"}
+
+
+@when("a policy is mistakenly copied from another project")
+def replace_policy(c):
+    c.policy["project"] = "another"
+    save_policy(c)
+
+
+@then("the controller refuses to recover old work into that project")
+def reject_other_project(c):
+    assert "different project" in denied(lambda: ctl.work(c.root, c.job["id"]))
