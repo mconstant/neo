@@ -1,0 +1,288 @@
+{
+  "job": "neo-quality-pilot-01",
+  "acceptance": {
+    "passed_scenarios": 9,
+    "passed_steps": 26,
+    "skipped": 0
+  },
+  "coverage": {
+    "status": "passed",
+    "feasible": 27,
+    "generated": 27,
+    "executed": 27,
+    "missing_generated": [],
+    "missing_executed": [],
+    "rows": [
+      {
+        "case": {
+          "runner": "available",
+          "suite": "enabled",
+          "video": "default",
+          "stop": "clear"
+        },
+        "outcome": {
+          "status": "passed",
+          "video": "verified",
+          "browser": "160.0.8195.19",
+          "frames": 28,
+          "video_sha256": "7b911318414526cb828b1910bf29ffb27ec77ca78fd227b20097986bd9ad7dd7"
+        },
+        "matches_expected": true
+      },
+      {
+        "case": {
+          "runner": "missing",
+          "suite": "enabled",
+          "video": "off",
+          "stop": "stopped"
+        },
+        "outcome": {
+          "status": "stopped",
+          "video": "not_applicable"
+        },
+        "matches_expected": true
+      },
+      {
+        "case": {
+          "runner": "not_requested",
+          "suite": "disabled",
+          "video": "off",
+          "stop": "clear"
+        },
+        "outcome": {
+          "status": "disabled",
+          "video": "not_applicable"
+        },
+        "matches_expected": true
+      },
+      {
+        "case": {
+          "runner": "not_requested",
+          "suite": "disabled",
+          "video": "default",
+          "stop": "stopped"
+        },
+        "outcome": {
+          "status": "stopped",
+          "video": "not_applicable"
+        },
+        "matches_expected": true
+      },
+      {
+        "case": {
+          "runner": "missing",
+          "suite": "enabled",
+          "video": "default",
+          "stop": "clear"
+        },
+        "outcome": {
+          "status": "blocked",
+          "video": "unavailable"
+        },
+        "matches_expected": true
+      },
+      {
+        "case": {
+          "runner": "available",
+          "suite": "enabled",
+          "video": "off",
+          "stop": "stopped"
+        },
+        "outcome": {
+          "status": "stopped",
+          "video": "not_applicable"
+        },
+        "matches_expected": true
+      }
+    ]
+  },
+  "scanners": {
+    "sast": {
+      "gate": "sast",
+      "status": "passed",
+      "findings": [
+        {
+          "rule": "B404",
+          "severity": "LOW",
+          "file": "./acceptance.py",
+          "line": 3
+        },
+        {
+          "rule": "B603",
+          "severity": "LOW",
+          "file": "./acceptance.py",
+          "line": 14
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 22
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 23
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 24
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 37
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 48
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 49
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 65
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 76
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 77
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 93
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 96
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 98
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 108
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 109
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 117
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/matrix.py",
+          "line": 133
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/quality_steps.py",
+          "line": 8
+        },
+        {
+          "rule": "B101",
+          "severity": "LOW",
+          "file": "./features/steps/quality_steps.py",
+          "line": 18
+        },
+        {
+          "rule": "B404",
+          "severity": "LOW",
+          "file": "./findings.py",
+          "line": 6
+        },
+        {
+          "rule": "B607",
+          "severity": "LOW",
+          "file": "./findings.py",
+          "line": 18
+        },
+        {
+          "rule": "B603",
+          "severity": "LOW",
+          "file": "./findings.py",
+          "line": 18
+        },
+        {
+          "rule": "B311",
+          "severity": "LOW",
+          "file": "./monkey.py",
+          "line": 34
+        },
+        {
+          "rule": "B404",
+          "severity": "LOW",
+          "file": "./scanners.py",
+          "line": 5
+        },
+        {
+          "rule": "B607",
+          "severity": "LOW",
+          "file": "./scanners.py",
+          "line": 13
+        },
+        {
+          "rule": "B603",
+          "severity": "LOW",
+          "file": "./scanners.py",
+          "line": 13
+        },
+        {
+          "rule": "B603",
+          "severity": "LOW",
+          "file": "./scanners.py",
+          "line": 25
+        }
+      ],
+      "blocking": 0
+    },
+    "secrets": {
+      "gate": "secrets",
+      "status": "passed",
+      "findings": [],
+      "blocking": 0
+    },
+    "dependency": {
+      "gate": "dependency",
+      "status": "passed",
+      "findings": [],
+      "blocking": 0
+    }
+  }
+}

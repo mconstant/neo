@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "strength": 2,
+  "generator": "allpairspy==2.5.1",
+  "parameters": {
+    "runner": [
+      "available",
+      "missing",
+      "not_requested"
+    ],
+    "suite": [
+      "enabled",
+      "disabled"
+    ],
+    "video": [
+      "default",
+      "off"
+    ],
+    "stop": [
+      "clear",
+      "stopped"
+    ]
+  },
+  "forbidden": [
+    {
+      "suite": "disabled",
+      "runner": "available"
+    },
+    {
+      "suite": "disabled",
+      "runner": "missing"
+    },
+    {
+      "suite": "enabled",
+      "runner": "not_requested"
+    }
+  ]
+}

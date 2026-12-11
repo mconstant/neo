@@ -1,0 +1,38 @@
+[
+  {
+    "runner": "available",
+    "suite": "enabled",
+    "video": "default",
+    "stop": "clear"
+  },
+  {
+    "runner": "missing",
+    "suite": "enabled",
+    "video": "off",
+    "stop": "stopped"
+  },
+  {
+    "runner": "not_requested",
+    "suite": "disabled",
+    "video": "off",
+    "stop": "clear"
+  },
+  {
+    "runner": "not_requested",
+    "suite": "disabled",
+    "video": "default",
+    "stop": "stopped"
+  },
+  {
+    "runner": "missing",
+    "suite": "enabled",
+    "video": "default",
+    "stop": "clear"
+  },
+  {
+    "runner": "available",
+    "suite": "enabled",
+    "video": "off",
+    "stop": "stopped"
+  }
+]
