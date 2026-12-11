@@ -312,3 +312,42 @@ def replace_policy(c):
 @then("the controller refuses to recover old work into that project")
 def reject_other_project(c):
     assert "different project" in denied(lambda: ctl.work(c.root, c.job["id"]))
+
+
+@when("the maintainer sends a second promotion for the active target")
+def resend_active(c):
+    c.second = promotion(c, "two", "separate-delivery")
+
+
+@then("the prior release is still available for recovery")
+def previous_release(c):
+    assert c.second["state"] == "blocked" and "already active" in c.second["reason"]
+    assert ctl.inspect(c.root)["previous"] == "one"
+    recover(c)
+    recovered(c)
+
+
+@given("an active release with a queued replacement")
+def replacement(c):
+    queue(c)
+    publish(c)
+    build(c, "two", b'{"message":"next"}\n')
+    c.job = promotion(c, "two", "phone-2")
+    assert c.job["state"] == "queued"
+
+
+@when("the worker fails its post-switch reader verification")
+def smoke_failure(c):
+    from unittest.mock import patch
+
+    with patch.object(ctl, "active_bytes", return_value=b'{"message":false}'):
+        c.failure = ctl.work(c.root, c.job["id"])
+
+
+@then("the failure receipt is stable and the original bytes are still served")
+def stable_failure(c):
+    assert c.failure["state"] == "failed" and "smoke check" in c.failure["reason"]
+    assert ctl.work(c.root, c.job["id"]) == c.failure
+    assert promotion(c, "two", "phone-2") == c.failure
+    assert ctl.run(c.root) == c.expected["one"][0]
+    assert ctl.inspect(c.root)["previous"] is None

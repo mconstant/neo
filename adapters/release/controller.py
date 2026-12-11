@@ -213,6 +213,8 @@ def eligibility(db, p, action, target, previous):
     if action == "rollback":
         if instance["active"] != previous or instance["previous"] != target:
             raise Denied("recovery requires the active release and its immediate predecessor")
+    elif instance["active"] == target:
+        raise Denied("candidate is already active")
     elif instance["active"] != previous:
         raise Denied("active release changed since request")
 
@@ -286,11 +288,18 @@ def work(root, operation_id):
         except Denied as exc:
             db.execute("UPDATE operation SET state='blocked',reason=? WHERE id=?", (str(exc), operation_id))
         else:
-            db.execute("UPDATE instance SET previous=active,active=?", (job["target"],))
-            checks = verify(p, active_bytes(db))
-            if any(state != "passed" for state in checks.values()):
-                raise Denied("post-promotion smoke check failed")
-            db.execute("UPDATE operation SET state='released' WHERE id=?", (operation_id,))
+            db.execute("SAVEPOINT publication")
+            try:
+                db.execute("UPDATE instance SET previous=active,active=?", (job["target"],))
+                checks = verify(p, active_bytes(db))
+                if any(state != "passed" for state in checks.values()):
+                    raise Denied("post-promotion smoke check failed")
+            except Denied as exc:
+                db.execute("ROLLBACK TO publication")
+                db.execute("UPDATE operation SET state='failed',reason=? WHERE id=?", (str(exc), operation_id))
+            else:
+                db.execute("UPDATE operation SET state='released' WHERE id=?", (operation_id,))
+            db.execute("RELEASE publication")
         return receipt(db, operation_id)
 
 

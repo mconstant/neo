@@ -3,31 +3,31 @@
   "builds": {
     "blue": {
       "candidate": "blue",
-      "configuration": "2d456e6c61cf12062a03bddc96e3dc481461cf5c9377ba6f190c1f059e7757f3",
+      "configuration": "56f7575d35f574babdcd7bad2c3714f1cf647d303559c03addef7326ecfb7908",
       "gates": {
         "readback": "passed",
         "schema": "passed"
       },
       "sha256": "9cdaf07ade45b45191930c0b40e15c8964c26b402eb719d60c69c41cbda06ddb",
-      "source": "cf1be8dc0bcd03bc930ae617a890f405868f1430"
+      "source": "6091baa85f33b161831e9a8f34acf3ff84329175"
     },
     "green": {
       "candidate": "green",
-      "configuration": "2d456e6c61cf12062a03bddc96e3dc481461cf5c9377ba6f190c1f059e7757f3",
+      "configuration": "56f7575d35f574babdcd7bad2c3714f1cf647d303559c03addef7326ecfb7908",
       "gates": {
         "readback": "passed",
         "schema": "passed"
       },
       "sha256": "a5361de7f7a0b410c3fcd4e8a0707040aded535cfcfc1f9ad4bbddba64b70a17",
-      "source": "5ea51eb00c2163de661c3ac987d99077251080cd"
+      "source": "77b94e6d8253d3ea9e1fbd7a481a45a5bb6339aa"
     }
   },
   "operations": [
     {
       "action": "promote",
-      "actor": "uid-1001",
+      "actor": "synthetic-local-operator",
       "candidate": {
-        "configuration": "2d456e6c61cf12062a03bddc96e3dc481461cf5c9377ba6f190c1f059e7757f3",
+        "configuration": "56f7575d35f574babdcd7bad2c3714f1cf647d303559c03addef7326ecfb7908",
         "environment": "local-demo",
         "evidence": "candidate/blue",
         "gates": {
@@ -37,10 +37,10 @@
         "name": "blue",
         "project": "home",
         "sha256": "9cdaf07ade45b45191930c0b40e15c8964c26b402eb719d60c69c41cbda06ddb",
-        "source": "cf1be8dc0bcd03bc930ae617a890f405868f1430"
+        "source": "6091baa85f33b161831e9a8f34acf3ff84329175"
       },
-      "evidence": "operation/57fa7ad9b3804785bd53eee2f2f9fd88",
-      "id": "57fa7ad9b3804785bd53eee2f2f9fd88",
+      "evidence": "operation/fb3f8ba99b1a41eeae0c7acad0e2b902",
+      "id": "fb3f8ba99b1a41eeae0c7acad0e2b902",
       "phrase": "promote blue in home local-demo",
       "previous": null,
       "reason": "",
@@ -50,9 +50,9 @@
     },
     {
       "action": "promote",
-      "actor": "uid-1001",
+      "actor": "synthetic-local-operator",
       "candidate": {
-        "configuration": "2d456e6c61cf12062a03bddc96e3dc481461cf5c9377ba6f190c1f059e7757f3",
+        "configuration": "56f7575d35f574babdcd7bad2c3714f1cf647d303559c03addef7326ecfb7908",
         "environment": "local-demo",
         "evidence": "candidate/green",
         "gates": {
@@ -62,10 +62,10 @@
         "name": "green",
         "project": "home",
         "sha256": "a5361de7f7a0b410c3fcd4e8a0707040aded535cfcfc1f9ad4bbddba64b70a17",
-        "source": "5ea51eb00c2163de661c3ac987d99077251080cd"
+        "source": "77b94e6d8253d3ea9e1fbd7a481a45a5bb6339aa"
       },
-      "evidence": "operation/34ed54bd47a541229b9cc0849d2a212e",
-      "id": "34ed54bd47a541229b9cc0849d2a212e",
+      "evidence": "operation/264b115386f54dca8d10bb65f2ab41ae",
+      "id": "264b115386f54dca8d10bb65f2ab41ae",
       "phrase": "promote green in home local-demo",
       "previous": "blue",
       "reason": "",
@@ -75,9 +75,9 @@
     },
     {
       "action": "rollback",
-      "actor": "uid-1001",
+      "actor": "synthetic-local-operator",
       "candidate": {
-        "configuration": "2d456e6c61cf12062a03bddc96e3dc481461cf5c9377ba6f190c1f059e7757f3",
+        "configuration": "56f7575d35f574babdcd7bad2c3714f1cf647d303559c03addef7326ecfb7908",
         "environment": "local-demo",
         "evidence": "candidate/blue",
         "gates": {
@@ -87,10 +87,10 @@
         "name": "blue",
         "project": "home",
         "sha256": "9cdaf07ade45b45191930c0b40e15c8964c26b402eb719d60c69c41cbda06ddb",
-        "source": "cf1be8dc0bcd03bc930ae617a890f405868f1430"
+        "source": "6091baa85f33b161831e9a8f34acf3ff84329175"
       },
-      "evidence": "operation/da43563327514f02a96e620b0e9c7c1e",
-      "id": "da43563327514f02a96e620b0e9c7c1e",
+      "evidence": "operation/53d6495432f845baa181b5835d2ab66a",
+      "id": "53d6495432f845baa181b5835d2ab66a",
       "phrase": "roll back green to blue in home local-demo",
       "previous": "green",
       "reason": "",

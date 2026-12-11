@@ -71,3 +71,12 @@ The controller obtains the effective UID from the kernel. It loads an owner-only
 | Admin processes | The same versioned CLI stages, inspects, cancels, stops and recovers. The demo includes an isolated restore drill. |
 
 [The Twelve-Factor App](https://12factor.net/) · [Build, release, run](https://12factor.net/build-release-run)
+
+## Recovery regressions
+
+Independent review of `2e3a8cf` identified two defects in the synthetic local release path. The matching [regression scenarios](features/release.feature) produced one failure and one error at that revision with the new steps attached. The corrected suite passed 18 scenarios and 80 steps with zero skips.
+
+* A second promotion for the active candidate with a fresh delivery key replaced the previous release pointer with the active release itself. This removed the named rollback target. The controller now reports the redundant request as blocked and keeps the predecessor. Retrying the original delivery key still returns the original receipt.
+* A post-switch smoke failure rolled back the new bytes and the worker's transition together, leaving the operation queued. The worker now rolls back just the publication using a savepoint and persists a terminal failure receipt. Retrying returns that receipt and leaves the original bytes active. A process crash still rolls back the whole uncommitted transaction and permits recovery from the durable queue.
+
+The private Home pilot evidence index tracks the review issue, patch and publication status. These corrections apply to the local JSON bulletin controller. Existing application data requires no migration.

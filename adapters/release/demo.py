@@ -51,7 +51,9 @@ def main():
         result = cli("work", first["id"])
         if result["state"] != "released":
             raise RuntimeError("worker did not verify promotion")
-        operations.append(cli("inspect", result["id"]))
+        receipt = cli("inspect", result["id"])
+        receipt["actor"] = "synthetic-local-operator"  # public evidence omits host-specific UID
+        operations.append(receipt)
 
     # The runtime is a local static bulletin. User data remains on a separate volume/directory.
     user_data = target / "user-data"

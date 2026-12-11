@@ -78,3 +78,13 @@ Feature: Manage a release from a scoped mobile or spoken command
     Given a queued eligible promotion
     When a policy is mistakenly copied from another project
     Then the controller refuses to recover old work into that project
+
+  Scenario: A fresh delivery key for an already active release preserves the recovery target
+    Given two verified releases and separate persistent user data
+    When the maintainer sends a second promotion for the active target
+    Then the prior release is still available for recovery
+
+  Scenario: An unhealthy publication fails durably and retains its previous release
+    Given an active release with a queued replacement
+    When the worker fails its post-switch reader verification
+    Then the failure receipt is stable and the original bytes are still served
