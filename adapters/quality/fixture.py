@@ -7,7 +7,7 @@ EVENTS = ("start", "stop", "finish", "", None, 7)
 
 
 def transition(state, event):
-    if event == "start":
+    if state == "queued" and event == "start":
         return "running"
     if state == "running" and event in ("stop", "finish"):
         return {"stop": "stopped", "finish": "verified"}[event]
