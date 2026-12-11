@@ -89,3 +89,14 @@ Feature: A project controls generated agents and skills
     When a client sends a signed draft to the broker transport
     Then the version is stored under the broker's configured policy
     And a client-supplied policy path is rejected
+
+  Scenario: Revoking a grant while activation waits for a writer blocks the queued mutation
+    Given an author drafts an agent with passing examples
+    And the reviewer approves its behavior and exact permissions
+    When activation waits for the writer and the maintainer revokes the operator's grant
+    Then the stale activation fails closed and no version is active
+
+  Scenario: A revoked principal cannot replay a receipt containing program output
+    Given a reviewed and active agent
+    When an operator loses invocation rights after receiving output
+    Then replaying the same signed request discloses no prior output
