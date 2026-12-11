@@ -6,7 +6,7 @@ and hooks shipped as plugins for a single harness. It is **not** an application:
 there is no frontend, no backend, no compiled artifact, and no build. It is a tree
 of Markdown, JSON, Bash, and Python.
 
-Copilot is the **canonical, sole harness**. The Claude Code
+Copilot is the canonical harness for the upstream plugin trees. The personal fork maintains its Linux Codex controller and executable checks under `adapters/`; see [host contracts](adapters/codex/README.md). The Claude Code
 tree was dropped and deferred — a Claude mirror may be created from the Copilot
 source later if there is demand. Until then, do not add **repo-root** `agents/`, `skills/`, or
 `.claude-plugin/` trees back. (Inside a plugin, `agents/` and `skills/` are the correct Copilot layout — this rule is about the repo root.)

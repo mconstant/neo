@@ -1,0 +1,36 @@
+name: Personal runtime checks
+on:
+  pull_request:
+    paths: ['adapters/**', '.github/workflows/personal-runtime.yml']
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install -r adapters/quality/requirements.txt
+      - run: python3 -m playwright install --with-deps --only-shell chromium
+      - run: |
+          set -e
+          python3 scripts/validate-plugins.py
+          for suite in codex registry release quality; do
+            python3 adapters/codex/check.py "adapters/$suite/features"
+          done
+          python3 adapters/release/demo.py "$RUNNER_TEMP/isolated-release"
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [sast, dependency, secrets]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install -r adapters/quality/scanner-requirements.txt
+      - run: python3 adapters/quality/scanners.py --all-adapters "${{ matrix.gate }}"

@@ -9,8 +9,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 
 
-def scan(name):
-    run = subprocess.run(["git", "ls-files", "-z", "--", "."], cwd=ROOT, capture_output=True,
+def scan(name, full=False):
+    scope = ROOT.parent if full else ROOT
+    run = subprocess.run(["git", "ls-files", "-z", "--", "."], cwd=scope, capture_output=True,
                          check=True, timeout=10)
     tracked = [os.fsdecode(p) for p in run.stdout.split(b"\0") if p]
     if not tracked:
@@ -19,10 +20,10 @@ def scan(name):
         # Keep all severity levels visible. Medium and high findings block this gate.
         cmd = ["bandit", "-f", "json", *[p for p in tracked if p.endswith(".py")]]
     elif name == "dependency":
-        cmd = ["pip-audit", "--strict", "--disable-pip", "--no-deps", "-r", "requirements.txt", "-f", "json"]
+        cmd = ["pip-audit", "--strict", "--disable-pip", "--no-deps", "-r", str(ROOT / "requirements.txt"), "-f", "json"]
     else:
         cmd = ["detect-secrets", "scan", "--no-verify", *tracked]
-    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=90)
+    proc = subprocess.run(cmd, cwd=scope, capture_output=True, timeout=90)
     if proc.returncode not in (0, 1) or not proc.stdout:
         raise RuntimeError(f"{name} scanner exit {proc.returncode}; setup requires inspection")
     data = json.loads(proc.stdout)
@@ -49,9 +50,9 @@ def scan(name):
     return dict(gate=name, status="finding" if blocking else "passed", findings=hits, blocking=blocking)
 
 
-def checked_scan(name):
+def checked_scan(name, full=False):
     try:
-        return scan(name)
+        return scan(name, full)
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
         return {"gate": name, "status": "error", "reason": str(exc)[:200]}
 
@@ -59,6 +60,8 @@ def checked_scan(name):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("gate", choices=["sast", "dependency", "secrets"])
-    report = checked_scan(parser.parse_args().gate)
+    parser.add_argument("--all-adapters", action="store_true")
+    args = parser.parse_args()
+    report = checked_scan(args.gate, args.all_adapters)
     print(json.dumps(report, indent=2))
     sys.exit(0 if report["status"] == "passed" else 1)

@@ -69,3 +69,7 @@ copilot plugin install neo-verification@neo   # optional — evidence-gated veri
 Copilot CLI also picks up the repo-root `.github/agents/` automatically for anyone working
 **inside** this repo — that's just `master-control` for editing the harness config. The plugin
 path above is for using the shipped crew in *other* projects.
+
+## Personal development fork
+
+The [Codex adapter](adapters/codex/README.md) connects upstream role contracts to isolated local jobs. The [generated extension broker](adapters/registry/README.md), [quality checks](adapters/quality/README.md) and [local release target](adapters/release/README.md) have separate executable acceptance suites.
