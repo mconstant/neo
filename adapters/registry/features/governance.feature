@@ -59,3 +59,23 @@ Feature: A project controls generated agents and skills
   Scenario: A forged dependency cannot introduce another evaluator
     When the author proposes a program with an unrecognized dependency
     Then the broker records a denial and no version is active
+
+  Scenario Outline: A reviewed generator can draft a child under the caller's authority
+    Given a reviewed generator for a <kind> with explicit draft rights
+    When the operator invokes the generator with a new child name
+    Then the child is a tested draft and cannot run before independent review
+
+    Examples:
+      | kind  |
+      | agent |
+      | skill |
+
+  Scenario: A generator cannot draft after its caller loses draft authority
+    Given a reviewed generator for a skill with explicit draft rights
+    When the maintainer removes the caller's draft permission
+    Then invoking the generator creates no child
+
+  Scenario: A generated program cannot call a disabled capability on behalf of its caller
+    Given a reviewed generator for an agent with explicit draft rights
+    When the maintainer disables agent drafting
+    Then invoking the generator creates no child
