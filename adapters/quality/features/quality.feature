@@ -32,3 +32,8 @@ Feature: Reliable evidence for a synthetic development job
   Scenario: The passive check visits only the ephemeral test service
     When the passive HTTP policy check inspects the fixture
     Then it reports the observed headers for the synthetic response
+
+  Scenario: A secret scan setup failure blocks a required check
+    Given the secret scanner executable is unavailable
+    When its gate is run against the adapter
+    Then the result identifies an execution error
