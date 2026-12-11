@@ -241,7 +241,7 @@ def perform(db, r, p):
     return {"state": "verified", "output": output, "sha256": row["digest"]}
 
 
-def dispatch(policy, database, raw, signature):
+def dispatch(policy, database, raw, signature, *, load_policy=None):
     require(len(raw) <= MAX_BYTES and len(signature) <= MAX_BYTES, "size limit exceeded")
     check_policy(policy)
     r = json.loads(raw)
@@ -257,12 +257,15 @@ def dispatch(policy, database, raw, signature):
         db.execute("PRAGMA max_page_count=16384")
         db.executescript(SCHEMA)
         db.execute("BEGIN IMMEDIATE")
+        if load_policy is not None:
+            require(load_policy() == policy, "policy changed during authorization; retry under current policy")
         db.execute("INSERT OR IGNORE INTO scope VALUES(1,?,?)", (policy["project"], policy["environment"]))
         require(tuple(db.execute("SELECT project,environment FROM scope").fetchone()) ==
                 (policy["project"], policy["environment"]), "database scope mismatch")
         previous = db.execute("SELECT request_hash,response FROM events WHERE request_id=?", (r["id"],)).fetchone()
         request_hash = digest(raw)
         if previous:
+            require(r["action"] in policy["principals"][actor]["actions"], "receipt outside current authorization")
             require(previous["request_hash"] == request_hash, "request ID collision")
             return json.loads(previous["response"])
         try:
@@ -301,7 +304,9 @@ def main():
         else:
             require(args.request is not None and args.signature is not None, "request and signature required")
             request, signature = bounded(args.request), bounded(args.signature)
-        response = dispatch(json.loads(bounded(args.policy)), args.database, request, signature)
+        def load_policy():
+            return json.loads(bounded(args.policy))
+        response = dispatch(load_policy(), args.database, request, signature, load_policy=load_policy)
     except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError, RecursionError) as e:
         response = {"state": "blocked", "reason": str(e)}
     print(json.dumps(response))
