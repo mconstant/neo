@@ -79,3 +79,8 @@ Feature: A project controls generated agents and skills
     Given a reviewed generator for an agent with explicit draft rights
     When the maintainer disables agent drafting
     Then invoking the generator creates no child
+
+  Scenario: A reviewer retrieves exactly what they are asked to approve
+    Given an author drafts an agent with passing examples
+    When a reviewer inspects the stored version
+    Then the response contains its exact digest, source, permissions and synthetic results
