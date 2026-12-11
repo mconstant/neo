@@ -22,6 +22,7 @@ def submit(c, actor, action, body, *, key=None, project="demo", repeat=False):
     raw = c.registry.encode(r)
     sig = subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(c.root / (key or actor)),
                           "-n", "neo-registry-v1"], input=raw, capture_output=True, check=True).stdout
+    c.last_signed = raw, sig
     c.result = c.registry.dispatch(c.policy, c.db, raw, sig)
     if repeat:
         assert c.registry.dispatch(c.policy, c.db, raw, sig) == c.result
@@ -295,3 +296,77 @@ def no_override(c):
     c.envelope["policy"] = "my-policy.json"
     result = subprocess.run(c.command, input=c.registry.encode(c.envelope) + b"\n", capture_output=True)
     assert result.returncode != 0 and json.loads(result.stdout)["reason"] == "unexpected object fields"
+
+
+@when("activation waits for the writer and the maintainer revokes the operator's grant")
+def contention(c):
+    import threading
+    import contextlib
+    import io
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
+    from unittest.mock import patch
+
+    fixed = c.root / "policy.json"
+    fixed.write_bytes(c.registry.encode(c.policy))
+
+    r = {"id": "wait-for-writer", "actor": "operator", "action": "activate", "project": "demo",
+         "environment": "test", "kind": "agent", "name": "normalize", "version": "1.0.0",
+         "body": {"sha256": c.digest}}
+    raw = c.registry.encode(r)
+    sig = subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(c.root / "operator"), "-n", "neo-registry-v1"],
+                         input=raw, capture_output=True, check=True).stdout
+    lock_started = threading.Event()
+    connect = sqlite3.connect
+
+    def observed_connect(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        db.set_trace_callback(lambda sql: lock_started.set() if sql == "BEGIN IMMEDIATE" else None)
+        return db
+
+    request_path, sig_path = c.root / "request", c.root / "signature"
+    request_path.write_bytes(raw)
+    sig_path.write_bytes(sig)
+
+    def activate_cli():
+        stdout = io.StringIO()
+        argv = ["registry.py", str(fixed), str(c.db), str(request_path), str(sig_path)]
+        with patch.object(sys, "argv", argv), contextlib.redirect_stdout(stdout):
+            rc = c.registry.main()
+        return rc, json.loads(stdout.getvalue())
+
+    with connect(c.db) as holder, ThreadPoolExecutor(1) as pool:
+        holder.execute("BEGIN IMMEDIATE")
+        with patch.object(c.registry.sqlite3, "connect", observed_connect):
+            future = pool.submit(activate_cli)
+            assert lock_started.wait(1), "activation did not attempt the writer lock"
+            c.policy["principals"]["operator"]["actions"].remove("activate")
+            temporary = fixed.with_suffix(".new")
+            temporary.write_bytes(c.registry.encode(c.policy))
+            temporary.replace(fixed)
+            holder.commit()
+            c.rc, c.result = future.result(timeout=2)
+
+
+@then("the stale activation fails closed and no version is active")
+def no_stale_activation(c):
+    assert c.rc != 0 and c.result["state"] == "blocked", c.result
+    assert "policy changed during authorization" in c.result["reason"]
+    with sqlite3.connect(c.db) as db:
+        assert db.execute("SELECT COUNT(*) FROM active").fetchone()[0] == 0
+
+
+@when("an operator loses invocation rights after receiving output")
+def remove_invoker(c):
+    assert submit(c, "operator", "invoke", {"input": " sample "})["output"] == "SAMPLE"
+    c.policy["principals"]["operator"]["actions"].remove("invoke")
+
+
+@then("replaying the same signed request discloses no prior output")
+def denied_replay(c):
+    try:
+        c.registry.dispatch(c.policy, c.db, *c.last_signed)
+    except c.registry.Denied as exc:
+        assert str(exc) == "receipt outside current authorization"
+    else:
+        raise AssertionError("revoked caller received a historical receipt")
