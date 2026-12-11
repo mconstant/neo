@@ -84,3 +84,8 @@ Feature: A project controls generated agents and skills
     Given an author drafts an agent with passing examples
     When a reviewer inspects the stored version
     Then the response contains its exact digest, source, permissions and synthetic results
+
+  Scenario: The request transport cannot replace the trusted policy path
+    When a client sends a signed draft to the broker transport
+    Then the version is stored under the broker's configured policy
+    And a client-supplied policy path is rejected
