@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import re
-import resource
 import signal
 import sqlite3
 import subprocess
@@ -36,11 +35,6 @@ def git(repo, *args):
         text=True,
         timeout=15,
     ).strip()
-
-
-def worker_limits():
-    # The host keeps a hard deadline even if the controller is interrupted.
-    resource.setrlimit(resource.RLIMIT_FSIZE, (16 * 1024**2, 16 * 1024**2))
 
 
 def read(path):
@@ -165,23 +159,37 @@ class Control:
         }
 
     def switch(self, project, feature, stop):
+        with self.db() as db:
+            db.execute("begin immediate")
+            return self.switch_in(db, project, feature, stop)
+
+    def switch_in(self, db, project, feature, stop):
         action = "stop" if stop else "resume"
-        projects = self.repos if project == "*" else [project]
+        projects = (
+            [
+                path.stem
+                for path in self.config.glob("*.json")
+                if path.stem != "features"
+            ]
+            if project == "*"
+            else [project]
+        )
+        if not projects:
+            raise Blocked("empty project registry")
         for item in projects:
             _, catalog, _ = self.policy(item, action)
             if feature != "*" and feature not in catalog:
                 raise Blocked("unknown feature")
-        with self.db() as db:
-            if stop:
-                db.execute("insert or ignore into stop values(?,?)", (project, feature))
-            else:
-                db.execute(
-                    "delete from stop where project=? and feature=?", (project, feature)
-                )
+        if stop:
+            db.execute("insert or ignore into stop values(?,?)", (project, feature))
+        else:
             db.execute(
-                "insert into event(project,id,kind,detail) values(?,?,?,?)",
-                (project, feature, action, self.principal),
+                "delete from stop where project=? and feature=?", (project, feature)
             )
+        db.execute(
+            "insert into event(project,id,kind,detail) values(?,?,?,?)",
+            (project, feature, action, self.principal),
+        )
         return {"project": project, "feature": feature, "stop": stop}
 
     def start(self, project, request, task, deps):
@@ -526,13 +534,20 @@ class Control:
             if self.effective(db, project, feature)["features"][feature] != "enabled":
                 raise Blocked("dispatch stopped")
             process = subprocess.Popen(
-                ["timeout", "--kill-after=2", str(seconds), *cmd],
+                [
+                    "prlimit",
+                    "--fsize=16777216:16777216",
+                    "--",
+                    "timeout",
+                    "--kill-after=2",
+                    str(seconds),
+                    *cmd,
+                ],
                 cwd=cwd,
                 stdin=source,
                 stdout=out,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
-                preexec_fn=worker_limits,
             )
             db.execute(
                 "update job set state='running' where project=? and id=?",
