@@ -1,0 +1,29 @@
+[Unit]
+Description=Handle one signed Neo registry request
+
+[Service]
+User=neo-registry
+Group=neo-registry
+ExecStart=/usr/bin/python3 -I /usr/local/lib/neo/registry.py /etc/neo-registry/policy.json /var/lib/neo-registry/state.sqlite --stdio
+StateDirectory=neo-registry
+StateDirectoryMode=0700
+UMask=0077
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=6
+TimeoutStopSec=1
+MemoryMax=96M
+TasksMax=4
+CPUQuota=50%
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
