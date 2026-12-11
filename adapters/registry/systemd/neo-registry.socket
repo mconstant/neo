@@ -1,0 +1,14 @@
+[Unit]
+Description=Signed Neo registry requests for one project and environment
+
+[Socket]
+ListenStream=/run/neo-registry.sock
+SocketUser=root
+SocketGroup=neo-registry-clients
+SocketMode=0660
+Accept=yes
+MaxConnections=4
+Backlog=4
+
+[Install]
+WantedBy=sockets.target
