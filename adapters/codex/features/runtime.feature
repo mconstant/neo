@@ -18,3 +18,7 @@ Feature: Select a text worker without changing project authority
   Scenario: The selected model is unavailable
     When the configured host rejects its selected model
     Then the operation fails once without a fallback host or a successful receipt
+
+  Scenario: A Codex worker has a private database for its ephemeral session
+    When the project planner starts Codex in a disposable working directory
+    Then its SQLite and log paths are bound to that temporary directory

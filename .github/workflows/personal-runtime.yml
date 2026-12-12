@@ -20,6 +20,7 @@ jobs:
           for suite in codex registry release quality; do
             python3 adapters/codex/check.py "adapters/$suite/features"
           done
+          python3 adapters/codex/check.py adapters/codex/hosts/claude_checks
           python3 adapters/release/demo.py "$RUNNER_TEMP/isolated-release"
   security:
     runs-on: ubuntu-24.04

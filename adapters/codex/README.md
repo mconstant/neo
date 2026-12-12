@@ -70,3 +70,7 @@ Code-defined adapters expose a bounded command and a strict output parser. Host 
 | Hermes Agent | Explicit GLM ID, Z.AI or isolated loopback | One-turn Hermes transport, with isolated test endpoint for reproducibility | A credentialed Z.AI turn |
 
 These adapters cover text planning and review. Shell execution, file editing, review authority, release gates and deployment remain with their respective governed operations. Upstream Copilot plugin hooks and sessions have their own host lifecycle.
+
+### Ephemeral worker database isolation
+
+On Codex CLI 0.172.0 a bounded planner inherited an existing operator thread-history database larger than its per-file limit, exited with signal 25 and left a failed receipt. Each planner and reviewer now uses its own temporary SQLite and log directory. The normal 16 MiB per-file limit and operator authentication still apply. The Gherkin scenario “A Codex worker has a private database for its ephemeral session” failed before the change and passed after it. A real retry of the FROG development planner returned a revision-bound text receipt. Existing operator databases require no migration. The change is a development candidate in [Neo PR 1](https://github.com/mconstant/neo/pull/1); the incident is tracked in the private coordination repository as issue 10.

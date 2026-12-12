@@ -16,7 +16,23 @@ def command(profile, cwd):
         "-c",
         'approval_policy="never"',
     ]
-    for flag in ("apps", "plugins", "shell_tool", "multi_agent", "in_app_browser"):
+    # A long-lived operator database can already exceed the per-worker file limit.
+    for key in ("sqlite_home", "log_dir"):
+        args.extend(["-c", key + "=" + json.dumps(str(cwd))])
+    args.extend(["-c", 'web_search="disabled"'])
+    for flag in (
+        "apps",
+        "plugins",
+        "hooks",
+        "shell_tool",
+        "multi_agent",
+        "multi_agent_v2",
+        "in_app_browser",
+        "browser_use",
+        "computer_use",
+        "image_generation",
+        "skill_search",
+    ):
         args.extend(["--disable", flag])
     if profile["model"] is not None:
         args.extend(["--model", profile["model"]])

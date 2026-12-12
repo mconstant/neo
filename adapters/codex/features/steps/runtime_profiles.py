@@ -105,3 +105,16 @@ def failed(c):
     assert c.calls == 1 and "model unavailable" in c.error
     files = list(c.ctrl.state.glob("one.checks.plan.*.json"))
     assert len(files) == 1 and json.loads(files[0].read_text())["status"] == "failed"
+
+
+@when("the project planner starts Codex in a disposable working directory")
+def scratch(c):
+    from hosts import codex
+
+    c.argv = codex.command(DEFAULT, str(c.root))
+
+
+@then("its SQLite and log paths are bound to that temporary directory")
+def scratch_paths(c):
+    assert "sqlite_home=" + json.dumps(str(c.root)) in c.argv
+    assert "log_dir=" + json.dumps(str(c.root)) in c.argv
