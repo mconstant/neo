@@ -67,3 +67,8 @@ Feature: A maintainer chooses optional features and sees exactly what was tested
   Scenario: Emergency stop interrupts an exact selection test at a bounded boundary
     When a formatter emergency stop arrives during a slow selection test
     Then the checker is interrupted within three seconds and its choice stays pending
+
+  Scenario: A user can see previous choices and actual activations without reopening a reminder
+    Given I choose both optional features off
+    When I read the feature history
+    Then I see who selected the preferences, the environment, and the activated proof

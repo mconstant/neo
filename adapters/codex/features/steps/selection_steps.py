@@ -377,3 +377,18 @@ def interrupted(c):
         and not c.view["choices"]["formatter"]["active"]
     )
     assert not c.view["verified_receipt"]
+
+
+@when("I read the feature history")
+def history(c):
+    c.history = selection.history(c.ctrl, "one")
+
+
+@then("I see who selected the preferences, the environment, and the activated proof")
+def history_result(c):
+    request = c.history["requests"][0]
+    event = c.history["events"][0]
+    assert request["principal"] == "tester" and request["environment"] == "local-development"
+    assert request["choices"] and not any(request["choices"].values())
+    assert event["kind"] == "feature-activated" and event["at"]
+    assert event["detail"] == request["fingerprint"]
