@@ -154,3 +154,23 @@ def bad_stream(c, unexpected):
 @then("the text worker rejects the stream")
 def rejected(c):
     assert getattr(c, "protocol_denial", "") and not hasattr(c, "unexpected_receipt")
+
+
+@when("a project selects an approved text model for planning")
+def effective_route(c):
+    configure(c, "two-model", ["two-model"])
+    with c.ctrl.db() as db:
+        c.routes = c.ctrl.effective(db, "one").get("text_workers")
+
+
+@then(
+    "its effective configuration shows both roles and their actual host, provider and model"
+)
+def shown(c):
+    expected = {
+        "profile": "two-model",
+        "host": "codex",
+        "provider": "openai",
+        "model": "two-model",
+    }
+    assert c.routes == {"plan": expected, "review": expected}

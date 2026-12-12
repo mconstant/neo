@@ -33,3 +33,7 @@ Feature: Select a text worker without changing project authority
       | a second turn          |
       | an unknown event       |
       | a premature completion |
+
+  Scenario: The status reader can inspect the active routing policy
+    When a project selects an approved text model for planning
+    Then its effective configuration shows both roles and their actual host, provider and model

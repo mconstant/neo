@@ -161,9 +161,16 @@ class Control:
 
         for key in flags:
             states[key] = resolve(key, set())
+        routes = {}
+        runtime = policy.get("runtime")
+        for role in ("plan", "review"):
+            name = runtime["roles"][role] if runtime else "codex-default"
+            profile = runtime["profiles"][name] if runtime else hosts.LEGACY
+            routes[role] = {"profile": name, **profile}
         return {
             "project": project,
             "environment": policy["environment"],
+            "text_workers": routes,
             "features": states,
             "settings": policy["settings"],
             "required_gates": policy["required_gates"],
