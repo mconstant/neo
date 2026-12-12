@@ -40,3 +40,5 @@ python adapters/codex/check.py adapters/codex/hosts/hermes_tests/features
 ```
 
 These scenarios call the real pinned Hermes transport inside an isolated Python process, post to a disposable loopback Chat Completions server and verify the exact messages, model and absence of tools. Negative cases exercise a provider 404, a substituted model, an unsolicited tool request and invalid provisioning. Each invocation receives synthetic text only, with no external model service, project data or account credentials. Live GLM inference, actual account model availability, latency and billing require a separately authorized provider enrollment and synthetic live run. Subsequent use stays within the parent's time, file-size, cancellation and retry limits.
+
+The `hermes-text-role` pull-request job checks out the pinned upstream source, builds its frozen Python environment, and exercises the same loopback tests on a fresh Ubuntu runner. The job requires read access to the public source and dependency registries. A provisioning failure fails this job.
