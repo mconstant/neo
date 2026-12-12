@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 # Isolated-mode CLI imports adapters only from this trusted installation.
 sys.path.insert(0, str(HERE))
 import hosts
+from guidance import role_guidance
 
 
 class Blocked(ValueError):
@@ -591,7 +592,13 @@ class Control:
 
         def authorized():
             live, _, _ = self.policy(project, role)
-            return hosts.select(live, self.principal, role) == (name, profile)
+            if hosts.select(live, self.principal, role) != (name, profile):
+                return False
+            if guidance:
+                with self.db() as live_db:
+                    flags = self.job_effective(live_db, project, request, role)["features"]
+                return all(flags[key] == "enabled" for key in guidance)
+            return True
 
         with self.lock(project, request) as job_lock, self.db() as db:
             job = db.execute(
@@ -608,6 +615,11 @@ class Control:
             )
             if len(patch) > 60000:
                 raise Blocked("split patch for review")
+            routes = policy["settings"].get("role_guidance", {})
+            guidance = {}
+            if routes:
+                flags = self.job_effective(db, project, request, role)["features"]
+                guidance = role_guidance(self.config.parent, routes, flags, role)
             prompt = json.dumps(
                 {
                     "contract": manifest["contract"],
@@ -615,6 +627,7 @@ class Control:
                     "base": job["base"],
                     "revision": revision,
                     "patch": patch,
+                    **({"optional_guidance": guidance} if guidance else {}),
                 }
             )
             identity = json.dumps(
@@ -676,6 +689,7 @@ class Control:
                     "profile": name,
                     "runtime": profile,
                     **answer,
+                    **({"guidance": {k: v["sha256"] for k, v in guidance.items()}} if guidance else {}),
                     "input_sha256": fingerprint,
                     "revision": revision,
                 }
