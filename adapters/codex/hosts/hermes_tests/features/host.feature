@@ -22,3 +22,15 @@ Feature: A tool-free Hermes worker uses its authorized model route
   Scenario: Live credentials cannot reach the fixture
     When the worker plans a synthetic task with the pinned Hermes runtime
     Then the loopback request carries only the fixture credential
+
+  Scenario Outline: Operator route enrollment is required before sending anything
+    Given the provisioned route has <condition>
+    When the synthetic worker starts
+    Then it stops before contacting the endpoint
+
+    Examples:
+      | condition                   |
+      | group-readable config       |
+      | unenrolled model            |
+      | live route to loopback      |
+      | group-readable live key     |
