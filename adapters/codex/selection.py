@@ -270,6 +270,8 @@ def identity(ctrl, policy, catalog, flags, choices):
             "refs/remotes/origin/" + policy["branch"] + "^{commit}",
         ),
         "runtimes": tools,
+        "requested_choices": {name: full[name] for name in spec["features"]},
+        "gate_policy": {"project_required": policy["required_gates"], "selection_required": spec["gates"]},
         "selection_features": sorted(spec["features"]),
         "flags": full,
         "settings": policy["settings"],
