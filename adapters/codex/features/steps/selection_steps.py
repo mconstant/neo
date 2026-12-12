@@ -386,32 +386,8 @@ def stateful(c):
     catalog["features"]["annotations"]["stateful"] = True
     path.write_text(json.dumps(catalog))
     path = c.ctrl.config.parent / "pilot" / "validate.py"
-    script = path.read_text().split("print(json.dumps", 1)[0]
-    path.write_text(
-        script
-        + """
-import hashlib, sqlite3
-from contextlib import closing
-def measure(value):
-    return hashlib.sha256(value.encode()).hexdigest()
-database = Path('sample.db')
-trail = []
-for i, enabled in enumerate((False, True, False, True)):
-    with closing(sqlite3.connect(database)) as conn, conn:
-        conn.execute('CREATE TABLE IF NOT EXISTS notes(k PRIMARY KEY,v)')
-        if i == 0: conn.execute("INSERT INTO notes VALUES('body','draft')")
-        if i == 1: conn.execute("INSERT INTO notes VALUES('annotation','remember me')")
-        if i == 2: conn.execute("UPDATE notes SET v='edited while disabled' WHERE k='body'")
-        if i == 3 and (data/'lose-edit').exists():
-            conn.execute("UPDATE notes SET v='lost' WHERE k='annotation'")
-        observed = dict(conn.execute("SELECT k,v FROM notes"))
-        entry = {'enabled':enabled, 'store':str(database.stat().st_ino),
-                 'baseline_sha256':measure(observed['body'])}
-        if enabled: entry['feature_sha256'] = measure(observed['annotation'])
-        trail.append(entry)
-print(json.dumps({'fingerprint':r['fingerprint'],'gates':g,'evidence':{'state-cycle:annotations':trail}}))
-"""
-    )
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "notes_driver.py"
+    path.write_bytes(fixture.read_bytes())
     policy = json.loads(c.policy.read_text())
     policy["selection"]["driver_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
     c.policy.write_text(json.dumps(policy))
