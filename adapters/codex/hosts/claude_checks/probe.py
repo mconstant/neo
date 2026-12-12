@@ -75,8 +75,8 @@ def main():
     prompt = b"Reply using exactly the words Fixture verified."
     with tempfile.TemporaryDirectory() as scratch:
         no_key = subprocess.run(
-            check=False,
             claude.command(profile, scratch),
+            check=False,
             cwd=scratch,
             input=prompt,
             capture_output=True,
