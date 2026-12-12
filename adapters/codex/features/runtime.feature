@@ -22,3 +22,14 @@ Feature: Select a text worker without changing project authority
   Scenario: A Codex worker has a private database for its ephemeral session
     When the project planner starts Codex in a disposable working directory
     Then its SQLite and log paths are bound to that temporary directory
+
+  Scenario Outline: Text-only Codex receipts reject unexpected activity
+    When a Codex stream contains <unexpected> before its final answer
+    Then the text worker rejects the stream
+    Examples:
+      | unexpected             |
+      | a started tool         |
+      | an updated tool        |
+      | a second turn          |
+      | an unknown event       |
+      | a premature completion |

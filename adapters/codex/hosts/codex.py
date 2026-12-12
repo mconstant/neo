@@ -42,21 +42,37 @@ def command(profile, cwd):
 def result(stream):
     session = None
     output = None
-    completed = False
+    state = "thread"
     for line in stream:
         event = json.loads(line)
-        if event["type"] in ("turn.failed", "error"):
-            raise ValueError("Codex did not complete the turn")
-        if event["type"] == "thread.started":
-            session = event["thread_id"]
-        if event["type"] == "item.completed":
-            item = event["item"]
-            if item["type"] == "agent_message":
-                output = item["text"]
-            elif item["type"] not in ("reasoning", "plan_update"):
+        if not isinstance(event, dict):
+            raise ValueError("invalid Codex event")
+        kind = event.get("type")
+        if state == "thread" and kind == "thread.started":
+            session = event.get("thread_id")
+            if not isinstance(session, str) or not session.strip():
+                raise ValueError("invalid Codex thread")
+            state = "turn"
+        elif state == "turn" and kind == "turn.started":
+            state = "active"
+        elif state == "active" and kind in (
+            "item.started",
+            "item.updated",
+            "item.completed",
+        ):
+            item = event.get("item")
+            if not isinstance(item, dict) or item.get("type") not in (
+                "agent_message",
+                "reasoning",
+                "plan_update",
+            ):
                 raise ValueError("unexpected tool activity in text-only role")
-        if event["type"] == "turn.completed":
-            completed = True
-    if not (session and completed and isinstance(output, str) and output.strip()):
+            if item["type"] == "agent_message" and kind == "item.completed":
+                output = item.get("text")
+        elif state == "active" and kind == "turn.completed":
+            state = "done"
+        else:
+            raise ValueError("unexpected Codex event or turn boundary")
+    if state != "done" or not isinstance(output, str) or not output.strip():
         raise ValueError("incomplete Codex event stream")
     return {"thread": session, "output": output, "reported_model": None}

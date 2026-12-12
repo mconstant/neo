@@ -156,6 +156,7 @@ def changing(c):
         )
         stream = [
             {"type": "thread.started", "thread_id": "test"},
+            {"type": "turn.started"},
             {
                 "type": "item.completed",
                 "item": {"type": "agent_message", "text": "fixture review"},

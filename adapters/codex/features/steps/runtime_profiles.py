@@ -24,6 +24,7 @@ def complete(project, request, role, cmd, cwd, source, out, seconds, **kwargs):
     assert kwargs["authorized"]()
     events = [
         {"type": "thread.started", "thread_id": "fixture-session"},
+        {"type": "turn.started"},
         {
             "type": "item.completed",
             "item": {"type": "agent_message", "text": "fixture plan"},
@@ -118,3 +119,38 @@ def scratch(c):
 def scratch_paths(c):
     assert "sqlite_home=" + json.dumps(str(c.root)) in c.argv
     assert "log_dir=" + json.dumps(str(c.root)) in c.argv
+
+
+@when("a Codex stream contains {unexpected} before its final answer")
+def bad_stream(c, unexpected):
+    from hosts import codex
+
+    extra = {
+        "a started tool": {
+            "type": "item.started",
+            "item": {"type": "command_execution"},
+        },
+        "an updated tool": {
+            "type": "item.updated",
+            "item": {"type": "command_execution"},
+        },
+        "a second turn": {"type": "turn.started"},
+        "an unknown event": {"type": "unknown"},
+        "a premature completion": {"type": "turn.completed"},
+    }
+    stream = [
+        {"type": "thread.started", "thread_id": "fixture"},
+        {"type": "turn.started"},
+        extra[unexpected],
+        {"type": "item.completed", "item": {"type": "agent_message", "text": "answer"}},
+        {"type": "turn.completed"},
+    ]
+    try:
+        c.unexpected_receipt = codex.result(map(json.dumps, stream))
+    except ValueError as error:
+        c.protocol_denial = str(error)
+
+
+@then("the text worker rejects the stream")
+def rejected(c):
+    assert getattr(c, "protocol_denial", "") and not hasattr(c, "unexpected_receipt")

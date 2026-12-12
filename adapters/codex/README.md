@@ -74,3 +74,7 @@ These adapters cover text planning and review. Shell execution, file editing, re
 ### Ephemeral worker database isolation
 
 On Codex CLI 0.172.0 a bounded planner inherited an existing operator thread-history database larger than its per-file limit, exited with signal 25 and left a failed receipt. Each planner and reviewer now uses its own temporary SQLite and log directory. The normal 16 MiB per-file limit and operator authentication still apply. The Gherkin scenario “A Codex worker has a private database for its ephemeral session” failed before the change and passed after it. A real retry of the FROG development planner returned a revision-bound text receipt. Existing operator databases require no migration. The change is a development candidate in [Neo PR 1](https://github.com/mconstant/neo/pull/1); the incident is tracked in the private coordination repository as issue 10.
+
+### Unexpected CLI events
+
+The old Codex result parser inspected completed items only. A synthetic stream with a started tool, an unknown event or a second turn could produce a text-role receipt. The parser now checks every event against a single ordered thread and turn, including item starts and updates. Five Gherkin regressions failed on the previous revision and pass with the new parser. New host event kinds require an explicit compatibility review. See private Home incident 11 and [Neo PR 1](https://github.com/mconstant/neo/pull/1).
