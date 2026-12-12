@@ -77,10 +77,11 @@ def inspect(repo, branch, sha, required, base, wait):
         status = api(f"compare/{base}...{sha}")["status"]
     latest = api(f"actions/runs/{run['id']}")
     require(latest["run_attempt"] == run["run_attempt"], "workflow restarted")
+    require(api("branches/"+quote(branch, safe=""))["commit"]["sha"] == sha, "branch moved during verification")
     return evidence(repo, branch, sha, required, latest, jobs["jobs"], artifacts["artifacts"], status)
 
 
-def distribute(receipt, actor_id):
+def distribute(receipt, actor_id, guard):
     repo, sha = receipt["repository"], receipt["sha"]
     require(receipt["branch"].startswith("beta/"), "publication requires a beta branch")
     actor = gh("api", "user")
@@ -88,6 +89,7 @@ def distribute(receipt, actor_id):
     access = gh("api", f"repos/{repo}/collaborators/{actor['login']}/permission")
     require(access["role_name"] in ("maintain", "admin"), "maintainer access required")
     check_source(receipt["branch"], sha)
+    guard()
     tag = "beta-" + sha
     name = tag + ".zip"
     with tempfile.TemporaryDirectory() as scratch:
@@ -106,8 +108,10 @@ def distribute(receipt, actor_id):
             lookup = subprocess.run(["gh","api",tag_ref],capture_output=True,text=True)
             if lookup.returncode:
                 require("HTTP 404" in lookup.stderr, "tag lookup failed")
+                guard()
                 gh("api","--method","POST",f"repos/{repo}/git/refs","-f",f"ref=refs/tags/{tag}","-f",f"sha={sha}")
             require(gh("api", tag_ref)["object"]["sha"] == sha, "conflicting immutable beta tag")
+            guard()
             subprocess.run(["gh","release","create",tag,str(path),"--repo",repo,"--verify-tag",
                             "--prerelease","--latest=false","--title",tag,"--notes",
                             f"Tester build from {sha}.\n\n{receipt['url']}\n\nArchive {digest}"],check=True)
