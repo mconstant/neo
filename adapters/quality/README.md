@@ -67,3 +67,18 @@ Use one durable store per coordination deployment and serialize issue publishers
 Job `neo-quality-pilot-01` ran on `feat/quality-evidence` in the dedicated `neo-quality` worktree based on upstream `15bce8d`. The development grant covered local implementation, synthetic validation and one private demonstration issue. This job depends on the pinned Python packages, a local Chromium installation, and the separately authenticated private filing route. Test execution is complete on Linux. Native app and signed distribution checks are separate release gates.
 
 At the initial pilot, all nine scenarios and 26 steps passed. Six rows covered and exercised all 27 feasible pairs. The default recording decoded successfully in Chromium 160.0.8195.19. Real private issue creation and replay both resolved to the same issue. Sanitized records of the model, scanner findings and example recording identity appear in `evidence.json`. Job state is review-ready; policy adoption, PR checks, merge and release are tracked by the coordinator.
+
+## Catalog change acceptance
+
+Compare the released catalog and candidate catalog in CI. Supply the registered project Behave suite from the workflow and a versioned contract file. The runner invokes Behave directly and issues a fresh receipt. Review the real scenarios and their assertions as part of independent code review.
+
+```sh
+python3 feature_contract.py --previous previous-features.json --current config/features.json \
+  --contracts checks/feature-contracts.json --suite pilot/features --receipt modes.json
+```
+
+The contract JSON starts with `{"version":1,"features":{}}`. Add an entry keyed by feature ID. Set `stateful` explicitly and map `baseline`, `off` and `on` to three distinct, exact scenario names in the trusted suite. For a persistent capability, also declare `stateful: true` in the catalog and register a `roundtrip` scenario. That scenario must use the same store through off → on → off → on and assert both the baseline and optional edits survive. The baseline scenario exercises the previous release. The candidate-off scenario exercises baseline behavior with the optional dependency absent. The candidate-on scenario checks the changed behavior and retained guarantees.
+
+Changing a default or any other catalog field triggers the same contract. Retiring a capability keeps its contract for the removal transition. Exercise both legacy settings, any required migration and the approved retirement behavior. A previously stateful catalog entry still needs its roundtrip after retirement. Keep the catalogue in sync when an implementation change affects a capability.
+
+Undefined, skipped, failed, missing or ambiguous scenarios and missing outcome steps block the gate. A receipt identifies the catalog digests, contract digest, fresh Behave report digest, scenario locations and step counts. An unchanged catalog comparison reports `not_applicable`. Run project tests in an isolated job with the required dependency versions and permissions. The contract file can name scenarios but cannot supply shell commands or choose a different test suite.
