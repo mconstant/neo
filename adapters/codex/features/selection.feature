@@ -72,3 +72,13 @@ Feature: A maintainer chooses optional features and sees exactly what was tested
     Given I choose both optional features off
     When I read the feature history
     Then I see who selected the preferences, the environment, and the activated proof
+
+  Scenario: A stateful feature must retain both edits in the same store
+    Given annotations is a stateful preference
+    When the checker edits one durable store through off, on, off and on
+    Then the selection receipt proves both baseline and optional edits survived
+
+  Scenario: A passing label cannot replace a stateful round trip
+    Given annotations is a stateful preference
+    When the driver loses an optional edit during the final enable
+    Then the reported pass is rejected and no selection becomes active

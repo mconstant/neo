@@ -392,3 +392,71 @@ def history_result(c):
     assert request["choices"] and not any(request["choices"].values())
     assert event["kind"] == "feature-activated" and event["at"]
     assert event["detail"] == request["fingerprint"]
+
+@given("annotations is a stateful preference")
+def stateful(c):
+    path = c.ctrl.config / "features.json"
+    catalog = json.loads(path.read_text())
+    catalog["features"]["annotations"]["stateful"] = True
+    path.write_text(json.dumps(catalog))
+    path = c.ctrl.config.parent / "pilot" / "validate.py"
+    script = path.read_text().split("print(json.dumps", 1)[0]
+    path.write_text(
+        script
+        + """
+import hashlib, sqlite3
+from contextlib import closing
+def measure(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+database = Path('sample.db')
+trail = []
+for i, enabled in enumerate((False, True, False, True)):
+    with closing(sqlite3.connect(database)) as conn, conn:
+        conn.execute('CREATE TABLE IF NOT EXISTS notes(k PRIMARY KEY,v)')
+        if i == 0: conn.execute("INSERT INTO notes VALUES('body','draft')")
+        if i == 1: conn.execute("INSERT INTO notes VALUES('annotation','remember me')")
+        if i == 2: conn.execute("UPDATE notes SET v='edited while disabled' WHERE k='body'")
+        if i == 3 and (data/'lose-edit').exists():
+            conn.execute("UPDATE notes SET v='lost' WHERE k='annotation'")
+        observed = dict(conn.execute("SELECT k,v FROM notes"))
+        entry = {'enabled':enabled, 'store':str(database.stat().st_ino),
+                 'baseline_sha256':measure(observed['body'])}
+        if enabled: entry['feature_sha256'] = measure(observed['annotation'])
+        trail.append(entry)
+print(json.dumps({'fingerprint':r['fingerprint'],'gates':g,'evidence':{'state-cycle:annotations':trail}}))
+"""
+    )
+    policy = json.loads(c.policy.read_text())
+    policy["selection"]["driver_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    c.policy.write_text(json.dumps(policy))
+
+
+@when("the checker edits one durable store through off, on, off and on")
+def cycle(c):
+    c.view = c.select({**OFF, "annotations": True})
+
+
+@then("the selection receipt proves both baseline and optional edits survived")
+def both_edits(c):
+    assert c.view["request"]["status"] == "active", c.view
+    evidence = c.view["verified_receipt"]
+    assert evidence["gates"]["state-cycle:annotations"] == "passed"
+    trail = evidence["evidence"]["state-cycle:annotations"]
+    assert (
+        trail[-1]["baseline_sha256"]
+        == hashlib.sha256(b"edited while disabled").hexdigest()
+    )
+    assert trail[-1]["feature_sha256"] == hashlib.sha256(b"remember me").hexdigest()
+
+
+@when("the driver loses an optional edit during the final enable")
+def loses_edit(c):
+    (c.root / "lose-edit").touch()
+    c.view = c.select(OFF)
+
+
+@then("the reported pass is rejected and no selection becomes active")
+def lost(c):
+    assert c.view["request"]["status"] == "blocked"
+    assert c.view["active_fingerprint"] is None
+    assert "did not preserve" in c.view["request"]["reason"]
