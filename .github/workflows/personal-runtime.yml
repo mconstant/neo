@@ -12,7 +12,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - run: python3 -m pip install -r adapters/quality/requirements.txt
+      - name: Install acceptance dependencies for isolated Python subprocesses
+        run: |
+          python3 -m venv "$RUNNER_TEMP/neo-acceptance"
+          "$RUNNER_TEMP/neo-acceptance/bin/python" -m pip install -r adapters/quality/requirements.txt
+          "$RUNNER_TEMP/neo-acceptance/bin/python" -I -m behave --version
+          echo "$RUNNER_TEMP/neo-acceptance/bin" >> "$GITHUB_PATH"
       - run: python3 -m playwright install --with-deps --only-shell chromium
       - run: |
           set -e
