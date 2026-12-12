@@ -351,3 +351,165 @@ def stable_failure(c):
     assert promotion(c, "two", "phone-2") == c.failure
     assert ctl.run(c.root) == c.expected["one"][0]
     assert ctl.inspect(c.root)["previous"] is None
+
+
+@when("the maintainer previews the first inventory")
+def inventory_preview(c):
+    c.preview = ctl.inspect_candidate(c.root, "one")
+
+
+@then("the preview identifies the exact candidate without recording a release")
+def preview_only(c):
+    subject = c.preview["sbom"]["metadata"]["component"]
+    assert subject["hashes"][0]["content"] == c.expected["one"][2]
+    assert c.preview["inventory_change"]["baseline"] is True
+    assert ctl.changelog(c.root) == []
+
+
+@when("the same worker is retried")
+def retry_worker(c):
+    assert ctl.work(c.root, c.job["id"]) == c.done
+
+
+@then("the first changelog entry links the published inventory and operation exactly once")
+def first_entry(c):
+    entries = ctl.changelog(c.root)
+    assert len(entries) == 1
+    entry, = entries
+    assert entry["operation"] == c.job["id"]
+    assert entry["current_sbom"] == c.preview["sbom"] and entry["previous_sbom"] is None
+    assert entry["inventory_change"] == c.preview["inventory_change"]
+
+
+@then("the second changelog records no component changes with both exact inventories")
+def second_entry(c):
+    first, second = ctl.changelog(c.root)
+    assert second["inventory_change"]["changes"] == []
+    assert second["inventory_change"]["summary"] == "No component changes."
+    assert first["current_sbom"] == second["previous_sbom"]
+    assert second["current_sbom"]["metadata"]["component"]["hashes"][0]["content"] == c.expected["two"][2]
+
+
+@when("a storage fault {fault}")
+def inventory_fault(c, fault):
+    name = c.job["target"]
+    if fault == "changes the predecessor inventory":
+        name = "one"
+    with ctl.transaction(c.root) as (db, _):
+        if fault == "changes the staged comparison":
+            db.execute("UPDATE inventory_preview SET delta='{}' WHERE candidate=?", (name,))
+            return
+        if fault == "removes the staged inventory":
+            db.execute("DELETE FROM inventory WHERE candidate=?", (name,))
+            return
+        row = db.execute("SELECT document FROM inventory WHERE candidate=?", (name,)).fetchone()
+        bom = json.loads(row["document"])
+        if fault == "adds an unshipped component":
+            bom["components"].append(bom["metadata"]["component"])
+        else:
+            bom["metadata"]["component"]["hashes"][0]["content"] = "0" * 64
+        db.execute("UPDATE inventory SET document=? WHERE candidate=?", (json.dumps(bom), name))
+
+
+@then("promotion is blocked and the first inventory and release remain active")
+def inventory_blocked(c):
+    outcome = ctl.work(c.root, c.job["id"])
+    assert outcome["state"] == "blocked" and "SBOM" in outcome["reason"]
+    assert ctl.run(c.root) == c.expected["one"][0]
+    assert len(ctl.changelog(c.root)) == 1
+
+
+@when("the maintainer restages the identical Git revision")
+def restage(c):
+    ctl.stage(c.root, "one", c.expected["one"][1])
+
+
+@then("that same queued release can publish its recovered inventory")
+def publishes_recovered(c):
+    inventory_preview(c)
+    publish(c)
+    first_entry(c)
+
+
+@given("two artifacts assembled with added, removed, upgraded, downgraded and repinned components")
+def changed_components(c):
+    import inventory
+    def make(versions):
+        payload = json.dumps(versions).encode()
+        components = [{"name": name, "version": version, "sha256": ctl.digest(version.encode())}
+                      for name, version in versions.items()]
+        return inventory.inventory(payload, "toolkit", ctl.digest(payload), components)
+    c.original = make({"newer": "1.0.1", "older": "2.0", "pin": "abc25ef", "remove": "1.0"})
+    c.new = make({"newer": "1.0.2", "older": "1.9", "pin": "ec3edba", "add": "0.1"})
+
+
+@when("their inventories are compared")
+def compare_inventories(c):
+    import inventory
+    c.changes = inventory.comparison(c.original, c.new)
+
+
+@then("the complete delta identifies every changed component, direction and both component hashes")
+def delta_directions(c):
+    assert c.changes["baseline"] is False
+    rows = {r["name"]: r for r in c.changes["changes"]}
+    assert {k: v["change"] for k, v in rows.items()} == {
+        "add": "added", "remove": "removed", "newer": "upgraded", "older": "downgraded", "pin": "changed"}
+    assert rows["newer"]["before"]["hashes"][0]["content"] == ctl.digest(b"1.0.1")
+    assert rows["newer"]["after"]["hashes"][0]["content"] == ctl.digest(b"1.0.2")
+
+
+@given("two Git release archives with a changed bundled component")
+def build_archive_pair(c):
+    c.argv = [sys.executable, str(Path(ctl.__file__).with_name("inventory.py"))]
+    c.options = ["--name", "home", "--out", str(c.tmp / "receipts")]
+    for release, version, flags in (("before", "1.0", ("--previous", "--previous-revision", "--previous-components")),
+                                    ("after", "2.0", ("--current", "--revision", "--components"))):
+        data = f"skill {version}".encode()
+        (c.repo / "skill.md").write_bytes(data)
+        (c.repo / "README.md").write_bytes(b"Operator guide\n")
+        git(c, "add", ".")
+        git(c, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", release)
+        sha = git(c, "rev-parse", "HEAD")
+        archive = c.tmp / f"{release}.tar"
+        git(c, "archive", "--format=tar", "-o", str(archive), sha)
+        records = c.tmp / f"{release}.json"
+        records.write_text(json.dumps([{"name":"skill", "version":version, "path":"skill.md",
+                                       "sha256":ctl.digest(data)}]))
+        c.options.extend([flags[0], str(archive), flags[1], sha, flags[2], str(records)])
+
+
+@when("I preview their SBOM comparison twice and verify it")
+def verify_archive_pair(c):
+    for command in ("preview", "preview", "verify"):
+        subprocess.run([*c.argv, command, *c.options], check=True, capture_output=True)
+
+
+@then("the release notes link to the complete measured inventories and delta")
+def check_archive_files(c):
+    folder = c.tmp / "receipts"
+    notes = (folder / "changelog.md").read_text()
+    assert all(f"({f})" in notes for f in ("current.cdx.json", "previous.cdx.json", "delta.json"))
+    assert "upgraded skill (1.0 → 2.0)" in notes
+    current = json.loads((folder / "current.cdx.json").read_bytes())
+    assert [x["name"] for x in current["metadata"]["component"]["components"]] == ["README.md", "skill.md"]
+    assert current["metadata"]["component"]["hashes"][0]["content"] == ctl.digest((c.tmp / "after.tar").read_bytes())
+    assert len(current["components"]) == 1
+
+
+@then("a changed delta, SBOM, archive or component pin blocks verification")
+def tamper_archive_inputs(c):
+    for file in ("receipts/delta.json", "receipts/current.cdx.json", "receipts/previous.cdx.json",
+                 "receipts/changelog.md", "after.tar", "after.json"):
+        path = c.tmp / file
+        original = path.read_bytes()
+        if file.endswith("after.json"):
+            records = json.loads(original)
+            records[0]["sha256"] = "1" * 64
+            path.write_text(json.dumps(records))
+        elif file.endswith(".tar"):
+            path.write_bytes(original + b"changed")
+        else:
+            path.write_bytes(b"{}")
+        assert subprocess.run([*c.argv, "verify", *c.options], capture_output=True).returncode != 0, file
+        path.write_bytes(original)

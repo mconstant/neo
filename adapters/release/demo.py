@@ -90,7 +90,12 @@ def main():
         source_db.close()
     if controller.digest(cli("run", root=restored, raw=True)) != recovered:
         raise RuntimeError("restored state failed readback")
-    report = {"environment": "isolated synthetic local-demo", "builds": builds, "operations": operations,
+    entries = cli("changelog")["entries"]
+    if (len(entries) != 2 or entries != cli("changelog", root=restored)["entries"]
+            or not entries[0]["inventory_change"]["baseline"]
+            or entries[1]["inventory_change"]["summary"] != "No component changes."):
+        raise RuntimeError("release changelog missing or restore did not preserve the exact inventories")
+    report = {"changelog": entries, "environment": "isolated synthetic local-demo", "builds": builds, "operations": operations,
               "restored_sha256": recovered, "user_data_before": before, "user_data_after": after,
               "restored_from_backup": True, "active": cli("inspect")["active"]}
     print(json.dumps(report, indent=2))
