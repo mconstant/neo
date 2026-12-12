@@ -16,13 +16,24 @@ REVIEWER = "role:codex-matrix-review"
 
 def attestation(payload, answer):
     verdict = json.loads(answer["output"])
-    if (not answer.get("thread") or not isinstance(verdict, dict)
-            or verdict != {"fingerprint": payload["fingerprint"], "verdict": "approved", "findings": []}):
+    if (
+        not answer.get("thread")
+        or not isinstance(verdict, dict)
+        or verdict
+        != {
+            "fingerprint": payload["fingerprint"],
+            "verdict": "approved",
+            "findings": [],
+        }
+    ):
         return None
-    evidence = {k: payload[k] for k in ("project", "environment", "revision", "fingerprint")}
+    evidence = {
+        k: payload[k] for k in ("project", "environment", "revision", "fingerprint")
+    }
     evidence.update(reviewer=REVIEWER, verdict="approved", session=answer["thread"])
-    evidence["evidence_sha256"] = hashlib.sha256(json.dumps(
-        {"attestation": evidence, "answer": answer}, sort_keys=True).encode()).hexdigest()
+    evidence["evidence_sha256"] = hashlib.sha256(
+        json.dumps({"attestation": evidence, "answer": answer}, sort_keys=True).encode()
+    ).hexdigest()
     return evidence
 
 
@@ -32,8 +43,11 @@ def independent_review(ctrl, payload, proposer, guard):
     def permitted():
         guard()
         policy, _, _ = ctrl.policy(project, "review")
-        if (policy["settings"].get("matrix_review") != REVIEWER or proposer == REVIEWER
-                or "feature-attest" not in policy["principals"].get(REVIEWER, [])):
+        if (
+            policy["settings"].get("matrix_review") != REVIEWER
+            or proposer == REVIEWER
+            or "feature-attest" not in policy["principals"].get(REVIEWER, [])
+        ):
             return False
         return hosts.select(policy, ctrl.principal, "review")[1] == profile
 
@@ -54,15 +68,40 @@ def independent_review(ctrl, payload, proposer, guard):
     prompt = json.dumps({"contract": contract, "selection": subject}).encode()
     if len(prompt) > 128 * 1024:
         raise ValueError("matrix review exceeds the bounded input size")
-    seconds = policy["limits"].get("worker_seconds", policy["limits"].get("codex_seconds", 90))
+    seconds = policy["limits"].get(
+        "worker_seconds", policy["limits"].get("codex_seconds", 90)
+    )
     host = hosts.adapter("codex")
-    with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as out:
+    with (
+        tempfile.TemporaryDirectory() as cwd,
+        tempfile.TemporaryFile() as source,
+        tempfile.TemporaryFile() as out,
+    ):
         source.write(prompt)
         source.seek(0)
+        operator_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
+        isolated = Path(cwd) / "client"
+        isolated.mkdir(mode=0o700)
+        if (operator_home / "auth.json").is_file():
+            (isolated / "auth.json").symlink_to((operator_home / "auth.json").resolve())
+        session_env = {**os.environ, "CODEX_HOME": str(isolated), "HOME": cwd}
         process = subprocess.Popen(
-            ["prlimit", "--fsize=16777216:16777216", "--", "timeout", "--kill-after=1",
-             str(seconds), *host.command(profile, Path(cwd))], cwd=cwd, stdin=source, stdout=out,
-            stderr=subprocess.DEVNULL, start_new_session=True)
+            [
+                "prlimit",
+                "--fsize=16777216:16777216",
+                "--",
+                "timeout",
+                "--kill-after=1",
+                str(seconds),
+                *host.command(profile, Path(cwd)),
+            ],
+            cwd=cwd,
+            stdin=source,
+            stdout=out,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            env=session_env,
+        )
         try:
             deadline = time.monotonic() + seconds
             while process.poll() is None:
@@ -76,9 +115,17 @@ def independent_review(ctrl, payload, proposer, guard):
             proof = attestation(payload, answer)
             if proof is None:
                 verdict = json.loads(answer["output"])
-                findings = verdict.get("findings") if isinstance(verdict, dict) else None
-                detail = "; ".join(str(item) for item in findings[:5]) if isinstance(findings, list) else ""
-                raise ValueError(f"Independent review {answer['thread']} blocked: {detail or 'invalid disposition'}")
+                findings = (
+                    verdict.get("findings") if isinstance(verdict, dict) else None
+                )
+                detail = (
+                    "; ".join(str(item) for item in findings[:5])
+                    if isinstance(findings, list)
+                    else ""
+                )
+                raise ValueError(
+                    f"Independent review {answer['thread']} blocked: {detail or 'invalid disposition'}"
+                )
             return proof
         finally:
             try:

@@ -7,8 +7,14 @@ from guidance import role_guidance
 def project(c):
     c.skill_text = b"Keep the current file format."
     c.skill = c.root / "sample/SKILL.md"
-    c.routes = {"sample": {"plan": {"path": "sample/SKILL.md",
-                                    "sha256": sha256(c.skill_text).hexdigest()}}}
+    c.routes = {
+        "sample": {
+            "plan": {
+                "path": "sample/SKILL.md",
+                "sha256": sha256(c.skill_text).hexdigest(),
+            }
+        }
+    }
 
 
 @when("planning guidance is requested with the feature {state}")
@@ -48,16 +54,29 @@ def blocked(c):
 
 @given("an independently enrolled matrix reviewer")
 def enrolled(c):
-    c.payload = {"project": "home", "environment": "local-development", "revision": "a" * 40,
-                 "fingerprint": "b" * 64}
+    c.payload = {
+        "project": "home",
+        "environment": "local-development",
+        "revision": "a" * 40,
+        "fingerprint": "b" * 64,
+    }
 
 
 @when("a fresh session approves an exact passing test report")
 def approves(c):
     import json
     from matrix_reviewer import attestation
-    c.reply = {"thread": "independent-session", "output": json.dumps({
-        "fingerprint": c.payload["fingerprint"], "verdict": "approved", "findings": []})}
+
+    c.reply = {
+        "thread": "independent-session",
+        "output": json.dumps(
+            {
+                "fingerprint": c.payload["fingerprint"],
+                "verdict": "approved",
+                "findings": [],
+            }
+        ),
+    }
     c.attestation = attestation(c.payload, c.reply)
 
 
@@ -73,6 +92,7 @@ def bound(c):
 def finds(c):
     import json
     from matrix_reviewer import attestation
+
     reply = json.loads(c.reply["output"])
     reply["findings"] = ["The audit omits the selected project."]
     c.reply["output"] = json.dumps(reply)

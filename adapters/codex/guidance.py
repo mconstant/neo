@@ -21,6 +21,9 @@ def role_guidance(bundle, routes, states, role):
         digest = sha256(content).hexdigest()
         if len(content) > 16384 or not content or digest != entry["sha256"]:
             raise ValueError("installed skill differs from its registration")
-        guidance[feature] = {"skill": path.parent.name, "sha256": digest,
-                             "instructions": content.decode("utf-8")}
+        guidance[feature] = {
+            "skill": path.parent.name,
+            "sha256": digest,
+            "instructions": content.decode("utf-8"),
+        }
     return guidance
