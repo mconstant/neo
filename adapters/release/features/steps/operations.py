@@ -351,3 +351,106 @@ def stable_failure(c):
     assert promotion(c, "two", "phone-2") == c.failure
     assert ctl.run(c.root) == c.expected["one"][0]
     assert ctl.inspect(c.root)["previous"] is None
+
+
+@when("the maintainer previews the first inventory")
+def inventory_preview(c):
+    c.preview = ctl.inspect_candidate(c.root, "one")
+
+
+@then("the preview identifies the exact candidate without recording a release")
+def preview_only(c):
+    subject = c.preview["sbom"]["metadata"]["component"]
+    assert subject["hashes"][0]["content"] == c.expected["one"][2]
+    assert c.preview["inventory_change"]["baseline"] is True
+    assert ctl.changelog(c.root) == []
+
+
+@when("the same worker is retried")
+def retry_worker(c):
+    assert ctl.work(c.root, c.job["id"]) == c.done
+
+
+@then("the first changelog entry links the published inventory and operation exactly once")
+def first_entry(c):
+    entries = ctl.changelog(c.root)
+    assert len(entries) == 1
+    entry, = entries
+    assert entry["operation"] == c.job["id"]
+    assert entry["current_sbom"] == c.preview["sbom"] and entry["previous_sbom"] is None
+    assert entry["inventory_change"] == c.preview["inventory_change"]
+
+
+@then("the second changelog records no component changes with both exact inventories")
+def second_entry(c):
+    first, second = ctl.changelog(c.root)
+    assert second["inventory_change"]["changes"] == []
+    assert second["inventory_change"]["summary"] == "No component changes."
+    assert first["current_sbom"] == second["previous_sbom"]
+    assert second["current_sbom"]["metadata"]["component"]["hashes"][0]["content"] == c.expected["two"][2]
+
+
+@when("a storage fault {fault}")
+def inventory_fault(c, fault):
+    name = c.job["target"]
+    if fault == "changes the predecessor inventory":
+        name = "one"
+    with ctl.transaction(c.root) as (db, _):
+        if fault == "removes the staged inventory":
+            db.execute("DELETE FROM inventory WHERE candidate=?", (name,))
+            return
+        row = db.execute("SELECT document FROM inventory WHERE candidate=?", (name,)).fetchone()
+        bom = json.loads(row["document"])
+        if fault == "adds an unshipped component":
+            bom["components"].append(bom["metadata"]["component"])
+        else:
+            bom["metadata"]["component"]["hashes"][0]["content"] = "0" * 64
+        db.execute("UPDATE inventory SET document=? WHERE candidate=?", (json.dumps(bom), name))
+
+
+@then("promotion is blocked and the first inventory and release remain active")
+def inventory_blocked(c):
+    outcome = ctl.work(c.root, c.job["id"])
+    assert outcome["state"] == "blocked" and "SBOM" in outcome["reason"]
+    assert ctl.run(c.root) == c.expected["one"][0]
+    assert len(ctl.changelog(c.root)) == 1
+
+
+@when("the maintainer restages the identical Git revision")
+def restage(c):
+    ctl.stage(c.root, "one", c.expected["one"][1])
+
+
+@then("that same queued release can publish its recovered inventory")
+def publishes_recovered(c):
+    inventory_preview(c)
+    publish(c)
+    first_entry(c)
+
+
+@given("two artifacts assembled with added, removed, upgraded, downgraded and repinned components")
+def changed_components(c):
+    import inventory
+    def make(versions):
+        payload = json.dumps(versions).encode()
+        components = [{"name": name, "version": version, "sha256": ctl.digest(version.encode())}
+                      for name, version in versions.items()]
+        return inventory.inventory(payload, "toolkit", ctl.digest(payload), components)
+    c.original = make({"newer": "1.0.1", "older": "2.0", "pin": "abc25ef", "remove": "1.0"})
+    c.new = make({"newer": "1.0.2", "older": "1.9", "pin": "ec3edba", "add": "0.1"})
+
+
+@when("their inventories are compared")
+def compare_inventories(c):
+    import inventory
+    c.changes = inventory.comparison(c.original, c.new)
+
+
+@then("the complete delta identifies every changed component, direction and both component hashes")
+def delta_directions(c):
+    assert c.changes["baseline"] is False
+    rows = {r["name"]: r for r in c.changes["changes"]}
+    assert {k: v["change"] for k, v in rows.items()} == {
+        "add": "added", "remove": "removed", "newer": "upgraded", "older": "downgraded", "pin": "changed"}
+    assert rows["newer"]["before"]["hashes"][0]["content"] == ctl.digest(b"1.0.1")
+    assert rows["newer"]["after"]["hashes"][0]["content"] == ctl.digest(b"1.0.2")
