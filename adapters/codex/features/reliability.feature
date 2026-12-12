@@ -34,3 +34,8 @@ Feature: A maintainer can trust a retried or interrupted job
     Given a job allowed to run the synthetic quality checks
     When a controller process is interrupted during a managed step
     Then its running child keeps the job locked until termination
+
+  Scenario: A video stop reaches an active pairwise worker
+    Given a job allowed to run the synthetic quality checks
+    When a video stop arrives during the bounded pairwise process
+    Then the process exits within three seconds and keeps a stopped job receipt

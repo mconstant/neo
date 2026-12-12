@@ -1,10 +1,8 @@
 import json
 import os
 from pathlib import Path
-import signal
 import subprocess
 import sys
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
@@ -19,7 +17,7 @@ def hook(c):
     hooks = c.root / "hooks"
     hooks.mkdir()
     post = hooks / "post-checkout"
-    post.write_text('#!/bin/sh\npwd > hook-was-called\n')
+    post.write_text("#!/bin/sh\npwd > hook-was-called\n")
     post.chmod(0o700)
     git(c.repo, "config", "core.hooksPath", str(hooks))
     c.job = c.ctrl.start("one", "hook-test", "Respect configured checkout", [])
@@ -36,6 +34,7 @@ def hooked(c):
 def allocate(c):
     # A slow checkout executable keeps the test independent of hook configuration.
     import shutil
+
     binary = shutil.which("git")
     stub = c.root / "git"
     stub.write_text(f"""#!/bin/sh
@@ -43,7 +42,10 @@ case " $* " in *" worktree add "*) touch "{c.root}/checking"; sleep 1.5;; esac
 exec "{binary}" "$@"
 """)
     stub.chmod(0o700)
-    with patch.dict(os.environ, PATH=str(c.root) + ":" + os.environ["PATH"]), ThreadPoolExecutor() as pool:
+    with (
+        patch.dict(os.environ, PATH=str(c.root) + ":" + os.environ["PATH"]),
+        ThreadPoolExecutor() as pool,
+    ):
         future = pool.submit(c.ctrl.start, "one", "slow", "Slow checkout", [])
         deadline = time.monotonic() + 3
         while not (c.root / "checking").exists():
@@ -74,12 +76,17 @@ def quality_job(c):
     f = c.root / "features.json"
     spec = json.loads(f.read_text())
     for key in ("review", "browser", "video", "pairwise", "monkey", "dast"):
-        spec["features"][key] = {"default": True, "requires": ["browser"] if key == "video" else []}
+        spec["features"][key] = {
+            "default": True,
+            "requires": ["browser"] if key == "video" else [],
+        }
     f.write_text(json.dumps(spec))
     p = c.root / "one.json"
     policy = json.loads(p.read_text())
-    policy["principals"]["tester"].extend(["review", "browser", "pairwise", "monkey", "dast", "checkpoint"])
-    policy["settings"]["monkey"] = {"seed":0, "duration_seconds":99}
+    policy["principals"]["tester"].extend(
+        ["review", "browser", "pairwise", "monkey", "dast", "checkpoint"]
+    )
+    policy["settings"]["monkey"] = {"seed": 0, "duration_seconds": 99}
     p.write_text(json.dumps(policy))
     c.job = c.ctrl.start("one", "checks", "Check evidence", [])
 
@@ -88,9 +95,11 @@ def quality_job(c):
 def forbid(c):
     c.ctrl.switch("one", "video", True)
     c.started = False
+
     def marker(*args, **kwargs):
         c.started = True
         raise Blocked("test boundary")
+
     with patch.object(c.ctrl, "supervise", marker):
         try:
             c.ctrl.quality("one", "checks", "pairwise")
@@ -111,7 +120,9 @@ def twice(c):
 @then("one completed check and one revision-bound receipt exist")
 def deduped(c):
     with c.ctrl.db() as db:
-        count = db.execute("select count(*) from event where kind='dast' and detail='accepted'").fetchone()[0]
+        count = db.execute(
+            "select count(*) from event where kind='dast' and detail='accepted'"
+        ).fetchone()[0]
     assert count == 1, count
     assert c.results[0] == c.results[1]
     assert c.results[0]["revision"] == c.job["base"]
@@ -132,16 +143,27 @@ def bounded_failures(c):
     assert len(c.failures) == 3 and "attempt limit" in c.failures[-1]
     reports = list(c.ctrl.state.glob("one.checks.monkey.*.failure.json"))
     assert len(reports) == 2
-    assert all(json.loads(p.read_text())["result"]["status"] == "error" for p in reports)
+    assert all(
+        json.loads(p.read_text())["result"]["status"] == "error" for p in reports
+    )
 
 
 @when("the worktree advances during independent review")
 def changing(c):
     def reviewer(project, request, feature, cmd, cwd, source, out, seconds, **kwargs):
-        git(c.job["tree"], "commit", "--allow-empty", "-m", "advance HEAD during review")
-        stream = [{"type":"thread.started","thread_id":"test"}, {"type":"item.completed",
-                   "item":{"type":"agent_message","text":"fixture review"}}, {"type":"turn.completed"}]
+        git(
+            c.job["tree"], "commit", "--allow-empty", "-m", "advance HEAD during review"
+        )
+        stream = [
+            {"type": "thread.started", "thread_id": "test"},
+            {
+                "type": "item.completed",
+                "item": {"type": "agent_message", "text": "fixture review"},
+            },
+            {"type": "turn.completed"},
+        ]
         out.write(("".join(json.dumps(e) + "\n" for e in stream)).encode())
+
     with patch.object(c.ctrl, "supervise", reviewer):
         try:
             c.result = c.ctrl.worker("one", "checks", "review")
@@ -151,7 +173,12 @@ def changing(c):
 
 @then("the new revision has no successful review receipt")
 def pinned(c):
-    assert getattr(c, "changed", "") and not list(c.ctrl.state.glob("one.checks.review.*.json"))
+    records = [
+        json.loads(p.read_text()) for p in c.ctrl.state.glob("one.checks.review.*.json")
+    ]
+    assert getattr(c, "changed", "") and all(
+        r.get("status") == "failed" for r in records
+    )
 
 
 @when("a controller process is interrupted during a managed step")
@@ -165,13 +192,19 @@ Control(p,p/'state',{'one':str(p/'base')},'tester').quality('one','checks','dast
 """
     # Delay only the bounded worker, and record when it is live.
     import shutil
+
     timeout = shutil.which("timeout")
     wrapper = c.root / "timeout"
-    wrapper.write_text(f'#!/bin/sh\ntouch "{c.root}/live"\nexec "{timeout}" 3 sleep 2\n')
+    wrapper.write_text(
+        f'#!/bin/sh\ntouch "{c.root}/live"\nexec "{timeout}" 3 sleep 2\n'
+    )
     wrapper.chmod(0o700)
-    env = {**os.environ, "PYTHONPATH":str(Path(control.__file__).parent),
-           "PATH": str(c.root) + ":" + os.environ["PATH"]}
-    proc = subprocess.Popen([sys.executable,"-c",program,str(c.root)],env=env)
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(Path(control.__file__).parent),
+        "PATH": str(c.root) + ":" + os.environ["PATH"],
+    }
+    proc = subprocess.Popen([sys.executable, "-c", program, str(c.root)], env=env)
     try:
         deadline = time.monotonic() + 3
         while not (c.root / "live").exists():
@@ -181,19 +214,58 @@ Control(p,p/'state',{'one':str(p/'base')},'tester').quality('one','checks','dast
         proc.kill()
         proc.wait()
     try:
-        c.ctrl.checkpoint("one","checks","premature completion")
+        c.ctrl.checkpoint("one", "checks", "premature completion")
     except Blocked as error:
         c.block = str(error)
 
 
 @then("its running child keeps the job locked until termination")
 def orphan(c):
-    assert "busy" in getattr(c,"block","")
+    assert "busy" in getattr(c, "block", "")
     deadline = time.monotonic() + 4
     while True:
         try:
-            c.ctrl.checkpoint("one","checks","settled")
+            c.ctrl.checkpoint("one", "checks", "settled")
             break
         except Blocked as error:
             assert "busy" in str(error) and time.monotonic() < deadline
-            time.sleep(.05)
+            time.sleep(0.05)
+
+
+@when("a video stop arrives during the bounded pairwise process")
+def stop_pairwise(c):
+    import shutil
+
+    real_timeout = shutil.which("timeout")
+    wrapper = c.root / "timeout"
+    wrapper.write_text(
+        f'#!/bin/sh\ntouch "{c.root}/started"\nexec "{real_timeout}" 15 sleep 10\n'
+    )
+    wrapper.chmod(0o700)
+    with (
+        patch.dict(os.environ, PATH=str(c.root) + ":" + os.environ["PATH"]),
+        ThreadPoolExecutor() as pool,
+    ):
+        pending = pool.submit(c.ctrl.quality, "one", "checks", "pairwise")
+        deadline = time.monotonic() + 3
+        while not (c.root / "started").exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        start = time.monotonic()
+        c.ctrl.switch("one", "video", True)
+        try:
+            pending.result(timeout=3)
+        except Blocked as error:
+            c.reason = str(error)
+        c.elapsed = time.monotonic() - start
+
+
+@then("the process exits within three seconds and keeps a stopped job receipt")
+def stopped_pairwise(c):
+    assert "stopped" in c.reason and c.elapsed < 3
+    with c.ctrl.db() as db:
+        assert (
+            db.execute("select state from job where id='checks'").fetchone()[0]
+            == "stopped"
+        )
+    assert not (c.ctrl.state / "one.checks.pairwise.json").exists()

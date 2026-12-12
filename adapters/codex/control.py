@@ -31,7 +31,7 @@ def slug(value):
 
 def git(repo, *args):
     return subprocess.check_output(
-        ["git", "-c", "core.hooksPath=/dev/null", "-C", repo, *args],
+        ["git", "-C", repo, *args],
         text=True,
         timeout=15,
     ).strip()
@@ -206,88 +206,112 @@ class Control:
             raise Blocked("checkout origin differs from registry")
         tree = self.state / "worktrees" / project / request
         branch = f"task/{request}"
-        with self.db() as db:
-            db.execute("begin immediate")
-            existing = db.execute(
-                "select * from job where project=? and id=?", (project, request)
-            ).fetchone()
-            if existing and (
-                existing["task"],
-                existing["deps"],
-                existing["principal"],
-            ) != (task, json.dumps(deps), self.principal):
-                raise Blocked("request ID reused for different intent")
-            flags = self.effective(db, project, "start")["features"]
-            if flags["dispatch"] != "enabled":
-                raise Blocked("dispatch " + flags["dispatch"])
-            if existing and existing["state"] != "allocating":
-                return dict(existing)
-            if not existing:
-                for dep in deps:
-                    row = db.execute(
-                        "select state from job where project=? and id=?",
-                        (project, slug(dep)),
-                    ).fetchone()
-                    if not row or row[0] != "completed":
-                        raise Blocked("unresolved dependency " + dep)
-                active = db.execute(
-                    "select count(*) from job where project=? and state != 'completed'",
-                    (project,),
-                ).fetchone()[0]
-                limit = policy["writer_limit"] if flags["parallel"] == "enabled" else 1
-                if active >= limit:
-                    raise Blocked("writer slots occupied")
+        with self.lock(project, request) as job_lock:
+            # Slow Git and checkout hooks must never monopolize the stop database.
+            with self.db() as db:
+                existing = db.execute(
+                    "select * from job where project=? and id=?", (project, request)
+                ).fetchone()
+            if existing:
+                if (existing["task"], existing["deps"], existing["principal"]) != (
+                    task,
+                    json.dumps(deps),
+                    self.principal,
+                ):
+                    raise Blocked("request ID reused for different intent")
+                if existing["state"] != "allocating":
+                    return dict(existing)
+                base = existing["base"]
+            else:
                 base = git(
                     repo,
                     "rev-parse",
                     "--verify",
                     "refs/remotes/origin/" + policy["branch"] + "^{commit}",
                 )
-                if (
-                    tree.exists()
-                    or subprocess.run(
-                        [
-                            "git",
-                            "-C",
-                            repo,
-                            "show-ref",
-                            "--verify",
-                            "--quiet",
-                            "refs/heads/" + branch,
-                        ]
-                    ).returncode
-                    == 0
-                ):
+                if tree.exists() or git(repo, "branch", "--list", branch):
                     raise Blocked("task path or branch already occupied")
-                db.execute(
-                    "insert into job values(?,?,?,?,?,?,?,?,?,?,?,0,'')",
-                    (
-                        project,
-                        request,
-                        task,
-                        policy["repository"],
-                        base,
-                        branch,
-                        str(tree),
-                        json.dumps(deps),
-                        self.principal,
-                        policy["environment"],
-                        "allocating",
-                    ),
-                )
-            else:
-                base = existing["base"]
-        # A durable reservation precedes Git. A retry can adopt a completed allocation.
-        with self.lock(project, request), self.db() as db:
-            db.execute("begin immediate")
-            if (
-                self.effective(db, project, "start")["features"]["dispatch"]
-                != "enabled"
-            ):
-                raise Blocked("dispatch stopped")
+                with self.db() as db:
+                    db.execute("begin immediate")
+                    flags = self.effective(db, project, "start")["features"]
+                    if flags["dispatch"] != "enabled":
+                        raise Blocked("dispatch " + flags["dispatch"])
+                    for dep in deps:
+                        row = db.execute(
+                            "select state from job where project=? and id=?",
+                            (project, slug(dep)),
+                        ).fetchone()
+                        if not row or row[0] != "completed":
+                            raise Blocked("unresolved dependency " + dep)
+                    active = db.execute(
+                        "select count(*) from job where project=? and state!='completed'",
+                        (project,),
+                    ).fetchone()[0]
+                    limit = (
+                        policy["writer_limit"] if flags["parallel"] == "enabled" else 1
+                    )
+                    if active >= limit:
+                        raise Blocked("writer slots occupied")
+                    db.execute(
+                        "insert into job values(?,?,?,?,?,?,?,?,?,?,?,0,'')",
+                        (
+                            project,
+                            request,
+                            task,
+                            policy["repository"],
+                            base,
+                            branch,
+                            str(tree),
+                            json.dumps(deps),
+                            self.principal,
+                            policy["environment"],
+                            "allocating",
+                        ),
+                    )
             if not tree.exists():
                 tree.parent.mkdir(parents=True, exist_ok=True)
-                git(repo, "worktree", "add", "-b", branch, str(tree), base)
+                with self.allocation_lock(repo, project) as allocation_lock:
+                    with self.db() as db:
+                        db.execute("begin immediate")
+                        if (
+                            self.effective(db, project, "start")["features"]["dispatch"]
+                            != "enabled"
+                        ):
+                            raise Blocked("dispatch stopped")
+                        self.begin_attempt(
+                            db, project, request, "allocate", base, policy
+                        )
+                        # Commit the dispatch boundary immediately after spawn; checkout is interrupt-bounded.
+                        process = subprocess.Popen(
+                            [
+                                "timeout",
+                                "--kill-after=1",
+                                "15",
+                                "git",
+                                "-C",
+                                repo,
+                                "worktree",
+                                "add",
+                                "-b",
+                                branch,
+                                str(tree),
+                                base,
+                            ],
+                            stdout=subprocess.DEVNULL,
+                            start_new_session=True,
+                            pass_fds=(job_lock, allocation_lock),
+                        )
+                    try:
+                        if process.wait(timeout=17):
+                            raise Blocked(
+                                "checkout failed; inspect the reserved worktree"
+                            )
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        process.wait()
+                        raise Blocked(
+                            "checkout timed out; inspect the reserved worktree"
+                        )
             if (
                 git(tree, "rev-parse", "--path-format=absolute", "--git-common-dir")
                 != git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -295,15 +319,65 @@ class Control:
                 or git(tree, "rev-parse", "HEAD") != base
             ):
                 raise Blocked("worktree identity mismatch during allocation")
-            db.execute(
-                "update job set state='accepted' where project=? and id=? and state='allocating'",
-                (project, request),
-            )
-            return dict(
+            with self.db() as db:
+                db.execute("begin immediate")
+                if (
+                    self.effective(db, project, "start")["features"]["dispatch"]
+                    != "enabled"
+                ):
+                    raise Blocked("dispatch stopped; reservation retained for resume")
                 db.execute(
-                    "select * from job where project=? and id=?", (project, request)
-                ).fetchone()
-            )
+                    "update job set state='accepted' where project=? and id=? and state='allocating'",
+                    (project, request),
+                )
+                return dict(
+                    db.execute(
+                        "select * from job where project=? and id=?", (project, request)
+                    ).fetchone()
+                )
+
+    @contextmanager
+    def allocation_lock(self, repo, project):
+        common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        key = hashlib.sha256(os.fsencode(common)).hexdigest()
+        with (self.state / ("allocation." + key + ".lock")).open("a") as lock:
+            deadline = time.monotonic() + 17
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    with self.db() as db:
+                        if (
+                            self.effective(db, project, "start")["features"]["dispatch"]
+                            != "enabled"
+                        ):
+                            raise Blocked("dispatch stopped")
+                    if time.monotonic() >= deadline:
+                        raise Blocked("allocation busy; retry the same request ID")
+                    time.sleep(0.05)
+            yield lock.fileno()
+
+    def source_revision(self, project, job, clean=False):
+        policy, _, _ = load_policy(self.config, project)
+        repo = Path(self.repos[project]).resolve()
+        tree = Path(job["tree"])
+        if (
+            job["origin"] != policy["repository"]
+            or git(repo, "remote", "get-url", "origin") != job["origin"]
+            or Path(git(tree, "rev-parse", "--show-toplevel")).resolve()
+            != tree.resolve()
+            or git(tree, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            != git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            or git(tree, "branch", "--show-current") != job["branch"]
+        ):
+            raise Blocked("job worktree identity changed")
+        revision = git(tree, "rev-parse", "HEAD")
+        if git(tree, "merge-base", job["base"], revision) != job["base"]:
+            raise Blocked("job revision diverged from its base")
+        if clean and git(tree, "status", "--porcelain"):
+            raise Blocked("review requires a clean, committed worktree")
+        return revision
 
     @contextmanager
     def lock(self, project, request):
@@ -314,7 +388,7 @@ class Control:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise Blocked("job busy; retry the same request ID") from exc
-            yield
+            yield lock.fileno()
 
     def checkpoint(self, project, request, evidence):
         self.policy(project, "checkpoint")
@@ -344,7 +418,7 @@ class Control:
         if feature not in commands:
             raise Blocked("unsupported quality check")
         policy, _, _ = self.policy(project, feature)
-        with self.lock(project, request), self.db() as db:
+        with self.lock(project, request) as job_lock, self.db() as db:
             row = db.execute(
                 "select * from job where project=? and id=?", (project, request)
             ).fetchone()
@@ -354,10 +428,52 @@ class Control:
             states = config["features"]
             if states[feature] != "enabled":
                 raise Blocked(feature + " " + states[feature])
+            if feature == "pairwise":
+                # The versioned model includes real browser-and-video cases.
+                self.policy(project, "browser")
+                for required in ("browser", "video"):
+                    if states[required] != "enabled":
+                        raise Blocked(
+                            "pairwise requires " + required + " " + states[required]
+                        )
+            revision = self.source_revision(project, row)
+            adapter = HERE.parent / "quality"
+            sources = sorted(
+                [
+                    *adapter.glob("*.py"),
+                    adapter / "model.json",
+                    adapter / "cases.json",
+                    adapter / "requirements.txt",
+                ]
+            )
+            source_hash = hashlib.sha256()
+            for file in sources:
+                source_hash.update(
+                    file.name.encode() + b"\0" + file.read_bytes() + b"\0"
+                )
+            identity = {
+                "project": project,
+                "job": request,
+                "feature": feature,
+                "configuration": config,
+                "revision": revision,
+                "adapter_sha256": source_hash.hexdigest(),
+            }
+            fingerprint = hashlib.sha256(
+                json.dumps(identity, sort_keys=True).encode()
+            ).hexdigest()
+            prefix = self.state / f"{project}.{request}.{feature}.{fingerprint}"
+            receipt = Path(str(prefix) + ".json")
+            if receipt.exists():
+                return read(receipt)
+            attempt = self.begin_attempt(
+                db, project, request, feature, fingerprint, policy
+            )
+            db.commit()
             store = self.state / "artifacts" / project / request
             args = [
                 sys.executable,
-                str(HERE.parent / "quality" / "quality.py"),
+                str(adapter / "quality.py"),
                 "--store",
                 str(store),
                 commands[feature],
@@ -377,46 +493,91 @@ class Control:
                     ]
                 )
             with tempfile.TemporaryFile() as out:
-                self.supervise(
-                    project,
-                    request,
-                    feature,
-                    args,
-                    self.state,
-                    subprocess.DEVNULL,
-                    out,
-                    90,
-                    watch_video=feature == "browser" and states["video"] == "enabled",
-                )
-                out.seek(0)
-                result = json.load(out)
-            if result["status"] != "passed":
-                raise Blocked("check returned " + result["status"])
+                try:
+                    self.supervise(
+                        project,
+                        request,
+                        feature,
+                        args,
+                        self.state,
+                        subprocess.DEVNULL,
+                        out,
+                        90,
+                        watch_video=feature == "pairwise"
+                        or (feature == "browser" and states["video"] == "enabled"),
+                        job_lock=job_lock,
+                    )
+                    out.seek(0)
+                    result = json.load(out)
+                    if result["status"] != "passed":
+                        raise Blocked("check returned " + result["status"])
+                    if self.source_revision(project, row) != revision:
+                        raise Blocked("job revision changed during check")
+                except (
+                    Blocked,
+                    KeyError,
+                    ValueError,
+                    OSError,
+                    subprocess.SubprocessError,
+                ) as error:
+                    out.seek(0)
+                    try:
+                        result = json.load(out)
+                    except (ValueError, UnicodeError):
+                        result = {"status": "error"}
+                    failure = {
+                        **identity,
+                        "attempt": attempt,
+                        "result": result,
+                        "reason": str(error),
+                    }
+                    path = Path(str(prefix) + f".{attempt}.failure.json")
+                    self.save(path, failure)
+                    self.failed_evidence(db, project, request, feature, path)
+                    raise
             evidence = {
-                "project": project,
-                "job": request,
+                **identity,
                 "target": "local synthetic fixture",
-                "feature": feature,
                 "result": result,
-                "configuration": config,
             }
-            path = self.state / f"{project}.{request}.{feature}.json"
-            temp = path.with_suffix(".tmp")
-            temp.write_text(json.dumps(evidence))
-            temp.replace(path)
+            self.save(receipt, evidence)
+            self.save(self.state / f"{project}.{request}.{feature}.json", evidence)
             return evidence
+
+    def save(self, path, payload):
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(payload))
+        temp.replace(path)
+
+    def begin_attempt(self, db, project, request, role, fingerprint, policy):
+        previous = db.execute(
+            "select count(*) from event where project=? and id=? and kind=? and detail=?",
+            (project, request, role, fingerprint),
+        ).fetchone()[0]
+        if previous >= policy["limits"]["attempts"]:
+            raise Blocked("attempt limit reached; inspect evidence")
+        db.execute(
+            "insert into event(project,id,kind,detail) values(?,?,?,?)",
+            (project, request, role, fingerprint),
+        )
+        db.execute(
+            "update job set attempts=attempts+1 where project=? and id=?",
+            (project, request),
+        )
+        return previous + 1
 
     def worker(self, project, request, role):
         policy, _, _ = self.policy(project, role)
-        with self.lock(project, request), self.db() as db:
+        with self.lock(project, request) as job_lock, self.db() as db:
             job = db.execute(
                 "select * from job where project=? and id=?", (project, request)
             ).fetchone()
             if not job or job["state"] in ("completed", "allocating"):
                 raise Blocked("job unavailable")
             manifest = read(HERE / "manifest.json")[role]
+            revision = self.source_revision(project, job, clean=role == "review")
             patch = (
-                git(job["tree"], "diff", "--no-ext-diff", job["base"], "HEAD")
+                git(job["tree"], "diff", "--no-ext-diff", job["base"], revision)
                 if role == "review"
                 else ""
             )
@@ -427,6 +588,7 @@ class Control:
                     "contract": manifest["contract"],
                     "task": job["task"],
                     "base": job["base"],
+                    "revision": revision,
                     "patch": patch,
                 }
             )
@@ -436,20 +598,16 @@ class Control:
                 raise Blocked("role disabled or stopped")
             if artifact.exists():
                 return read(artifact)
-            previous = db.execute(
-                "select count(*) from event where project=? and id=? and kind=? and detail=?",
-                (project, request, role, fingerprint),
-            ).fetchone()[0]
-            if previous >= policy["limits"]["attempts"]:
-                raise Blocked("attempt limit reached; inspect evidence")
-            db.execute(
-                "insert into event(project,id,kind,detail) values(?,?,?,?)",
-                (project, request, role, fingerprint),
+            attempt = self.begin_attempt(
+                db, project, request, role, fingerprint, policy
             )
             db.commit()
             # The model receives a bounded text snapshot in an empty directory. No project config
             # or scripts execute. Only trusted maintainers run this host adapter.
             with (
+                self.record_worker_failure(
+                    db, project, request, role, revision, artifact, attempt
+                ),
                 tempfile.TemporaryDirectory() as cwd,
                 tempfile.TemporaryFile() as out,
                 tempfile.TemporaryFile() as source,
@@ -486,6 +644,7 @@ class Control:
                     source,
                     out,
                     policy["limits"]["codex_seconds"],
+                    job_lock=job_lock,
                 )
                 out.seek(0)
                 session = None
@@ -504,18 +663,56 @@ class Control:
                         completed = True
                 if not (session and completed and messages):
                     raise Blocked("incomplete Codex event stream")
+                if (
+                    self.source_revision(project, job, clean=role == "review")
+                    != revision
+                ):
+                    raise Blocked("job revision changed during " + role)
                 result = {
                     "job": request,
                     "role": role,
                     "thread": session,
                     "input_sha256": fingerprint,
-                    "revision": git(job["tree"], "rev-parse", "HEAD"),
+                    "revision": revision,
                     "output": messages[-1],
                 }
                 temp = artifact.with_suffix(".tmp")
                 temp.write_text(json.dumps(result))
                 temp.replace(artifact)
                 return result
+
+    @contextmanager
+    def record_worker_failure(
+        self, db, project, request, role, revision, artifact, attempt
+    ):
+        try:
+            yield
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+            path = artifact.with_suffix(f".{attempt}.failure.json")
+            self.save(
+                path,
+                {
+                    "status": "failed",
+                    "job": request,
+                    "role": role,
+                    "revision": revision,
+                    "attempt": attempt,
+                    "reason": str(error)[:512],
+                },
+            )
+            self.failed_evidence(db, project, request, role, path)
+            raise
+
+    def failed_evidence(self, db, project, request, role, path):
+        db.execute(
+            "update job set state='failed' where project=? and id=? and state!='stopped'",
+            (project, request),
+        )
+        db.execute(
+            "insert into event(project,id,kind,detail) values(?,?,?,?)",
+            (project, request, role, str(path)),
+        )
+        db.commit()
 
     def supervise(
         self,
@@ -528,11 +725,17 @@ class Control:
         out,
         seconds,
         watch_video=False,
+        job_lock=None,
     ):
         with self.db() as db:
             db.execute("begin immediate")
-            if self.effective(db, project, feature)["features"][feature] != "enabled":
+            states = self.effective(db, project, feature)["features"]
+            if states[feature] != "enabled" or (
+                watch_video and states["video"] != "enabled"
+            ):
                 raise Blocked("dispatch stopped")
+            if feature == "pairwise":
+                self.policy(project, "browser")
             process = subprocess.Popen(
                 [
                     "prlimit",
@@ -548,6 +751,7 @@ class Control:
                 stdout=out,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
+                pass_fds=(job_lock,) if job_lock is not None else (),
             )
             db.execute(
                 "update job set state='running' where project=? and id=?",
@@ -559,6 +763,8 @@ class Control:
             while process.poll() is None:
                 with self.db() as db:
                     states = self.effective(db, project, feature)["features"]
+                    if feature == "pairwise":
+                        self.policy(project, "browser")
                     if states[feature] != "enabled" or (
                         watch_video and states["video"] != "enabled"
                     ):
