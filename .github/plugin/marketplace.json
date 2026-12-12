@@ -12,7 +12,7 @@
       "name": "neo-core",
       "source": "plugins/neo-core",
       "description": "Coordinated coding-agent crew \u2014 a business-engineer orchestrator for the Specification loop and a technical-engineer orchestrator (+ researcher, implementation-planner, code-writer, code-reviewer) for the Coding loop, plus the feature-agent/task-planner specification crew, with lifecycle-logging hooks.",
-      "version": "2.3.0",
+      "version": "2.4.0",
       "author": {
         "name": "Chad Thomas"
       },
@@ -38,6 +38,22 @@
         "product",
         "hooks",
         "observability"
+      ]
+    },
+    {
+      "name": "neo-verification",
+      "source": "plugins/neo-verification",
+      "description": "Verification-loop crew \u2014 a Verification Loop orchestrator and an independent Neo Validator that prove a change against its spec with evidence and gate the merge on it, with the verification-template and evidence-manifest skills and lifecycle-logging hooks.",
+      "version": "0.2.0",
+      "author": {
+        "name": "Chad Thomas"
+      },
+      "license": "MIT",
+      "keywords": [
+        "agents",
+        "verification",
+        "evidence",
+        "hooks"
       ]
     }
   ]

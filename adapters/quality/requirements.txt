@@ -1,0 +1,13 @@
+allpairspy==2.5.1
+av==19.0.2
+behave==1.3.3
+colorama==0.4.6
+cucumber-expressions==20.2.0
+cucumber-tag-expressions==11.2.0
+greenlet==3.5.6
+parse==1.22.4
+parse_type==0.6.6
+playwright==1.66.0
+pyee==13.0.1
+six==1.17.0
+typing_extensions==4.16.0

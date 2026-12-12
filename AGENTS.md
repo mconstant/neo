@@ -6,7 +6,7 @@ and hooks shipped as plugins for a single harness. It is **not** an application:
 there is no frontend, no backend, no compiled artifact, and no build. It is a tree
 of Markdown, JSON, Bash, and Python.
 
-Copilot is the **canonical, sole harness**. The Claude Code
+Copilot is the canonical harness for the upstream plugin trees. The personal fork maintains its Linux Codex controller and executable checks under `adapters/`; see [host contracts](adapters/codex/README.md). The Claude Code
 tree was dropped and deferred — a Claude mirror may be created from the Copilot
 source later if there is demand. Until then, do not add **repo-root** `agents/`, `skills/`, or
 `.claude-plugin/` trees back. (Inside a plugin, `agents/` and `skills/` are the correct Copilot layout — this rule is about the repo root.)
@@ -34,6 +34,12 @@ plugins/neo-product/                 The Product loop — same shape, grouped by
   skills/                            Copilot skills — neo-<name>/SKILL.md
   hooks/hooks.json                   Copilot hook config (v1 schema, ${PLUGIN_ROOT})
   hooks/scripts/log-event.sh         its own copy — plugins can't share files
+plugins/neo-verification/            The Verification loop (0.2 preview) — same shape:
+  plugin.json                        Copilot plugin manifest
+  agents/                            neo.<role>.agent.md
+  skills/                            Copilot skills — neo-<name>/SKILL.md
+  hooks/hooks.json                   Copilot hook config (v1 schema, ${PLUGIN_ROOT})
+  hooks/scripts/                     its own logger copy + opt-in guard-locked-checks (unregistered)
 .github/plugin/marketplace.json      Copilot marketplace (root, lists plugins[])
 .github/agents/neo.master-control.agent.md   DEV-TIME agent (Copilot), never shipped
 scripts/validate-plugins.py          CI plugin check (manifests + hooks + agents: allowlists)
@@ -50,8 +56,9 @@ The shipped agents:
 
 | Plugin                 | Agents                                                                                                                                                    |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plugins/neo-core/`    | `business-engineer` (Specification-loop orchestrator), `technical-engineer` (Coding-loop orchestrator — start here for one task), `researcher`, `implementation-planner`, `code-writer`, `code-reviewer`, `feature-agent`, `task-planner`, `verification-loop` (proof orchestrator — pins the source, drafts and runs the verification plan, decides the merge gate by evidence) |
+| `plugins/neo-core/`    | `business-engineer` (Specification-loop orchestrator), `technical-engineer` (Coding-loop orchestrator — start here for one task), `researcher`, `implementation-planner`, `code-writer`, `code-reviewer`, `feature-agent`, `task-planner` |
 | `plugins/neo-product/` | `product.engineer` (orchestrator — start here), `product.researcher`, `product.coach`, `design.thinking`, `systems.thinking`                              |
+| `plugins/neo-verification/` | `verification-loop` (proof orchestrator — start here; pins the source, drafts and runs the verification plan, decides the merge gate by evidence), `validator` (independent, read-only falsification; returns an evidence manifest). Standalone — not yet wired into the Coding loop |
 
 `master-control` is dev-time only and lives at the repo root, never in a plugin.
 
@@ -92,6 +99,7 @@ This repo has nothing to compile, lint, or unit-test in the app sense. Do **not*
   copilot plugin marketplace add .       # must run from the repo root
   copilot plugin install neo-core@neo    # must say "Installed 3 skills."
   copilot plugin install neo-product@neo # must say "Installed 4 skills."
+  copilot plugin install neo-verification@neo # must say "Installed 3 skills."
   copilot plugin list                    # confirms installed, enabled, and live directory
   copilot -p "List the exact names of every skill available to you and nothing else."
   ```
@@ -133,6 +141,7 @@ To clean up when done:
 ```console
 copilot plugin uninstall neo-core
 copilot plugin uninstall neo-product   # if installed
+copilot plugin uninstall neo-verification   # if installed
 copilot plugin marketplace remove neo
 ```
 
