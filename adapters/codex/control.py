@@ -898,6 +898,7 @@ def main():
         "action",
         choices=[
             "feature-review",
+            "feature-history",
             "feature-select",
             "feature-retry",
             "feature-attest",
@@ -931,6 +932,8 @@ def main():
     )
     if a.action == "feature-review":
         result = selection.checklist(c, a.project)
+    elif a.action == "feature-history":
+        result = selection.history(c, a.project)
     elif a.action == "feature-select":
         result = selection.select(c, a.project, a.id, json.loads(a.text))
     elif a.action == "feature-retry":

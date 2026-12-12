@@ -144,6 +144,7 @@ def checklist(ctrl, project):
             "choices": {
                 k: {
                     "chosen": saved.get(k),
+                    "description": catalog[k].get("description", catalog[k].get("evidence")),
                     "active": running[k],
                     "default": defaults[k],
                     "off": catalog[k].get("off"),
@@ -187,6 +188,25 @@ def checklist(ctrl, project):
                     current["fingerprint"],
                 )
         return result
+
+
+def history(ctrl, project):
+    policy, _, _ = ctrl.policy(project, "status")
+    environment = policy["environment"]
+    with ctrl.db() as db:
+        rows = db.execute(
+            "SELECT id, principal, environment, created, status, reason, choices, fingerprint FROM preference "
+            "WHERE project=? AND environment=? ORDER BY id DESC LIMIT 100", (project, environment),
+        )
+        requests = [{**dict(row), "choices": json.loads(row["choices"])} for row in rows]
+        events = db.execute(
+            "SELECT e.id, e.at, e.kind, e.detail FROM event e JOIN preference p ON p.id=e.id "
+            "WHERE p.project=? AND p.environment=? AND e.project=p.project "
+            "AND e.kind IN ('feature-activated','feature-reviewed','feature-recovered','selection-blocked') "
+            "ORDER BY e.rowid DESC LIMIT 100", (project, environment),
+        )
+        return {"project": project, "environment": environment, "requests": requests,
+                "events": [dict(row) for row in events]}
 
 
 def identity(ctrl, policy, catalog, flags, choices):
