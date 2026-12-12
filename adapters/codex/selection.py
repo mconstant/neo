@@ -1,9 +1,11 @@
 """Persist reviewed preferences separately from permissions, check receipts and emergency stops."""
 
 import hashlib
+from importlib import metadata
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import signal
 import subprocess
@@ -116,7 +118,13 @@ def freshness(ctrl, policy, catalog, flags, choices, fingerprint):
         return "untested"
     try:
         current, _ = identity(ctrl, policy, catalog, flags, choices)
-    except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+    except (
+        OSError,
+        KeyError,
+        ValueError,
+        metadata.PackageNotFoundError,
+        subprocess.SubprocessError,
+    ):
         return "unavailable"
     return "current" if current["fingerprint"] == fingerprint else "stale"
 
@@ -202,7 +210,7 @@ def identity(ctrl, policy, catalog, flags, choices):
     conflict(catalog, full)
     # A validator may use other installed host modules or vendored assets. Bind the installed
     # trees, including optional additions, without depending on a .git directory in snapshots.
-    # Operators can also pin external runtimes/data in the versioned project settings.
+    # Versioned settings carry any external data or remote-service revision pins.
     neo_root = Path(__file__).resolve().parents[2]
     roots = [(neo_root / "adapters", "neo"), (driver.parent, "pilot")]
     sealed = hashlib.sha256()
@@ -215,11 +223,30 @@ def identity(ctrl, policy, catalog, flags, choices):
             ):
                 sealed.update(encode([prefix, str(path.relative_to(root))]).encode())
                 sealed.update(hashlib.sha256(path.read_bytes()).digest())
+    tools = {"python": platform.python_version(), "platform": platform.platform()}
+    for name in spec.get("tools", []):
+        if name == "behave":
+            tools[name] = metadata.version(name)
+        elif name in ("codex", "git"):
+            tools[name] = subprocess.check_output(
+                [name, "--version"],
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
+                text=True,
+                timeout=5,
+            ).strip()
+        else:
+            raise ValueError("unsupported selection runtime " + name)
     payload = {
         "project": project,
         "repository": policy["repository"],
         "environment": policy["environment"],
-        "revision": git("rev-parse", "--verify", "HEAD^{commit}"),
+        "revision": git(
+            "rev-parse",
+            "--verify",
+            "refs/remotes/origin/" + policy["branch"] + "^{commit}",
+        ),
+        "runtimes": tools,
+        "selection_features": sorted(spec["features"]),
         "flags": full,
         "settings": policy["settings"],
         "gates": sorted(set(policy["required_gates"]) | set(spec["gates"])),
@@ -236,7 +263,11 @@ def identity(ctrl, policy, catalog, flags, choices):
 
 
 def ensure_unstopped(db, payload):
-    relevant = {k for k, v in payload["flags"].items() if v} | {"*", "dispatch"}
+    relevant = (
+        {k for k, v in payload["flags"].items() if v}
+        | set(payload["selection_features"])
+        | {"*", "dispatch"}
+    )
     for row in db.execute(
         "SELECT feature FROM stop WHERE project IN (?, '*')", (payload["project"],)
     ):
@@ -358,6 +389,7 @@ def select(ctrl, project, env, choices=None, *, automatic=False):
             row = latest(db, project, env)
         request_id = row["id"]
     fingerprint = ""
+    report = None
     try:
         payload, driver = identity(ctrl, policy, catalog, flags, choices)
         fingerprint = payload["fingerprint"]
@@ -493,11 +525,22 @@ def select(ctrl, project, env, choices=None, *, automatic=False):
                     "UPDATE preference SET status='active',reason='' WHERE id=?",
                     (request_id,),
                 )
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        metadata.PackageNotFoundError,
+        subprocess.SubprocessError,
+    ) as exc:
         # A duplicate currently being evaluated must not overwrite the runner's result.
         if "job busy" in str(exc):
             raise
         with ctrl.db() as db:
+            if report is not None:
+                db.execute(
+                    "INSERT INTO event(project,id,kind,detail) VALUES(?,?,?,?)",
+                    (project, request_id, "selection-blocked", encode(report)),
+                )
             db.execute(
                 "UPDATE preference SET status='blocked',reason=?,fingerprint=? WHERE id=?",
                 (str(exc)[:512], fingerprint, request_id),
