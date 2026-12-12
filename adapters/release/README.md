@@ -80,3 +80,29 @@ Independent review of `2e3a8cf` identified two defects in the synthetic local re
 * A post-switch smoke failure rolled back the new bytes and the worker's transition together, leaving the operation queued. The worker now rolls back just the publication using a savepoint and persists a terminal failure receipt. Retrying returns that receipt and leaves the original bytes active. A process crash still rolls back the whole uncommitted transaction and permits recovery from the durable queue.
 
 The private Home pilot evidence index tracks the review issue, patch and publication status. These corrections apply to the local JSON bulletin controller. Existing application data requires no migration.
+
+## SBOM and release notes
+
+`candidate` measures the artifact's SHA-256, generates a CycloneDX 1.6 inventory, and previews its component delta against the active release. The bulletin is a single JSON document carrying no libraries. Its host interpreter stays outside the distributed artifact. Use `show NAME` before promotion and `changelog` after publication. The first entry is the inventory baseline. Subsequent entries retain the previous and current inventories, a complete delta, the operation ID and a concise summary. Duplicate delivery, worker retries and rollback preserve the originally shipped entry.
+
+The worker recomputes the expected inventory and comparison before changing the active release. Missing evidence, a changed component or digest, or a comparison against a stale predecessor blocks promotion. Rerun `candidate NAME ORIGINAL_COMMIT` to prepare a fresh comparison. For a database from before the SBOM gate, first restage the active build at its original pinned revision and policy, then restage the pending candidate. Historical releases keep their original receipts. The restore rehearsal checks both inventory history and running bytes.
+
+### Source archive release candidates
+
+Use `inventory.py preview` in PR/build checks and `inventory.py verify` as a required step immediately before promoting the same artifact. This adapter handles uncompressed regular-file Git tar archives up to 64 MiB and 10,000 files. It indexes all shipped files and measures each named software component from its exact archive member. Use a stack-specific inventory adapter for other formats and for dependencies installed outside the archive.
+
+```sh
+git archive --format=tar --output=candidate.tar "$candidate_commit"
+python3 inventory.py preview --name home --current candidate.tar --revision "$candidate_commit" \
+  --components candidate-components.json --previous previous.tar --previous-revision "$previous_commit" \
+  --previous-components previous-components.json --out release-inventory
+python3 inventory.py verify --name home --current candidate.tar --revision "$candidate_commit" \
+  --components candidate-components.json --previous previous.tar --previous-revision "$previous_commit" \
+  --previous-components previous-components.json --out release-inventory
+```
+
+The trusted project packager derives each release's component map independently from that release's lockfiles and build inputs. Each row supplies a unique component name, its version or pinned commit, relative archive path, expected SHA-256, and optionally a source HTTPS URL. An empty array declares a package with no bundled third-party components. Only the first release omits all three previous-release inputs. Pin the previous artifact and its source revision in release policy. A caller who can replace that policy or supply an arbitrary component map is outside this gate's trust boundary.
+
+Publish the generated `changelog.md`, `current.cdx.json`, `delta.json` and (from the second release) `previous.cdx.json` together with the exact artifact. Verification recomputes every file and rejects partial or mismatched evidence. Dotted numeric versions support upgrade/downgrade ordering. Opaque pins and same-version rebuilds show up as changes with both hashes. First-party file details remain in each SBOM. File-only edits can therefore produce a new artifact digest and a verified “No component changes” result.
+
+Inventory format follows the [CycloneDX 1.6 JSON reference](https://cyclonedx.org/docs/1.6/json/).

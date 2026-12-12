@@ -24,6 +24,7 @@ Feature: Know what shipped before promoting the exact artifact
       | changes the staged inventory subject |
       | adds an unshipped component          |
       | changes the predecessor inventory    |
+      | changes the staged comparison        |
 
   Scenario: A historical candidate can regain inventory from its pinned original build
     Given a queued eligible promotion

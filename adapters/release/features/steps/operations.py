@@ -396,6 +396,9 @@ def inventory_fault(c, fault):
     if fault == "changes the predecessor inventory":
         name = "one"
     with ctl.transaction(c.root) as (db, _):
+        if fault == "changes the staged comparison":
+            db.execute("UPDATE inventory_preview SET delta='{}' WHERE candidate=?", (name,))
+            return
         if fault == "removes the staged inventory":
             db.execute("DELETE FROM inventory WHERE candidate=?", (name,))
             return

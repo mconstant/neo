@@ -13,6 +13,8 @@ import subprocess
 import sys
 import uuid
 
+from inventory import comparison, inventory
+
 SLUG = r"[a-z0-9][a-z0-9-]{0,63}"
 SHA = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"
 LIMIT = 65536
@@ -23,6 +25,12 @@ CREATE TABLE IF NOT EXISTS scope (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1), project TEXT, environment TEXT, repository TEXT, asset TEXT);
 CREATE TABLE IF NOT EXISTS candidate (
  name TEXT PRIMARY KEY, source TEXT, digest TEXT, config TEXT, gates TEXT, content BLOB);
+CREATE TABLE IF NOT EXISTS inventory (
+ candidate TEXT PRIMARY KEY, document TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS inventory_preview (
+ candidate TEXT, predecessor TEXT, delta TEXT NOT NULL, PRIMARY KEY(candidate,predecessor));
+CREATE TABLE IF NOT EXISTS release_entry (
+ candidate TEXT PRIMARY KEY, operation TEXT UNIQUE NOT NULL, entry TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS operation (
  id TEXT PRIMARY KEY, actor TEXT, request_key TEXT, phrase TEXT, action TEXT,
  target TEXT, previous TEXT, state TEXT, reason TEXT, UNIQUE(actor,request_key));
@@ -169,7 +177,19 @@ def stage(root, name, revision):
         db.execute("INSERT OR IGNORE INTO candidate VALUES(?,?,?,?,?,?)", row)
         if tuple(db.execute("SELECT * FROM candidate WHERE name=?", (name,)).fetchone()) != row:
             raise Denied("candidate name already identifies another build")
-        return {"candidate": name, "source": revision, "sha256": digest(data), "gates": checks,
+        document = bulletin_inventory(p, revision, data)
+        db.execute("INSERT OR REPLACE INTO inventory VALUES(?,?)", (name, json.dumps(document)))
+        previous = facts(db)["active"]
+        try:
+            prior = checked_inventory(db, p, previous) if previous else None
+        except Denied as exc:
+            gate = str(exc)
+        else:
+            delta = comparison(prior, document)
+            db.execute("INSERT OR REPLACE INTO inventory_preview VALUES(?,?,?)",
+                       (name, previous or "", json.dumps(delta)))
+            gate = "passed"
+        return {"sbom_gate": gate, "candidate": name, "source": revision, "sha256": digest(data), "gates": checks,
                 "configuration": configuration(p)}
 
 
@@ -197,6 +217,34 @@ def candidate(db, name):
     return row
 
 
+def bulletin_inventory(p, revision, content):
+    # The JSON bulletin format ships one message. It carries no libraries or runtime.
+    return inventory(content, p["asset"], revision, [])
+
+
+def checked_inventory(db, p, name):
+    asset = candidate(db, name)
+    row = db.execute("SELECT document FROM inventory WHERE candidate=?", (name,)).fetchone()
+    if not row:
+        raise Denied(f"SBOM missing for {name}; restage its pinned build")
+    expected = bulletin_inventory(p, asset["source"], asset["content"])
+    if digest(asset["content"]) != asset["digest"] or row["document"] != json.dumps(expected):
+        raise Denied(f"SBOM mismatch for {name}; restage and review")
+    return expected
+
+
+def checked_change(db, p, name, previous, require_preview=True):
+    current = checked_inventory(db, p, name)
+    prior = checked_inventory(db, p, previous) if previous else None
+    delta = comparison(prior, current)
+    if require_preview:
+        saved = db.execute("SELECT delta FROM inventory_preview WHERE candidate=? AND predecessor=?",
+                           (name, previous or "")).fetchone()
+        if not saved or saved["delta"] != json.dumps(delta):
+            raise Denied("SBOM comparison missing or changed; restage against the active release")
+    return {"previous": previous, "previous_sbom": prior, "current_sbom": current, "inventory_change": delta}
+
+
 def eligibility(db, p, action, target, previous):
     instance = facts(db)
     if instance["stopped"] or not p["enabled"]:
@@ -217,6 +265,7 @@ def eligibility(db, p, action, target, previous):
         raise Denied("candidate is already active")
     elif instance["active"] != previous:
         raise Denied("active release changed since request")
+    return checked_change(db, p, target, previous, require_preview=action == "promote")
 
 
 def receipt(db, operation_id):
@@ -284,7 +333,7 @@ def work(root, operation_id):
             return job
         try:
             authorize(p, job["action"], job["actor"])
-            eligibility(db, p, job["action"], job["target"], job["previous"])
+            change = eligibility(db, p, job["action"], job["target"], job["previous"])
         except Denied as exc:
             db.execute("UPDATE operation SET state='blocked',reason=? WHERE id=?", (str(exc), operation_id))
         else:
@@ -298,6 +347,10 @@ def work(root, operation_id):
                 db.execute("ROLLBACK TO publication")
                 db.execute("UPDATE operation SET state='failed',reason=? WHERE id=?", (str(exc), operation_id))
             else:
+                if job["action"] == "promote":
+                    entry = {"candidate": job["target"], "operation": operation_id, **change}
+                    db.execute("INSERT OR IGNORE INTO release_entry VALUES(?,?,?)",
+                               (job["target"], operation_id, json.dumps(entry)))
                 db.execute("UPDATE operation SET state='released' WHERE id=?", (operation_id,))
             db.execute("RELEASE publication")
         return receipt(db, operation_id)
@@ -305,7 +358,23 @@ def work(root, operation_id):
 
 def candidate_report(db, p, name):
     row = candidate(db, name)
-    return {"name": name, "source": row["source"], "sha256": row["digest"], "configuration": row["config"],
+    active = facts(db)["active"]
+    shipped = db.execute("SELECT entry FROM release_entry WHERE candidate=?", (name,)).fetchone()
+    inventory_info = {"shipped": json.loads(shipped["entry"])} if shipped else {}
+    try:
+        bom = checked_inventory(db, p, name)
+        if active == name and shipped:
+            # Show the comparison against the predecessor at publication, even after rollback.
+            entry = inventory_info["shipped"]
+            change = checked_change(db, p, name, entry["previous"])
+            if any(entry[key] != value for key, value in change.items()):
+                raise Denied("SBOM evidence differs from the shipped entry")
+        else:
+            change = checked_change(db, p, name, active)
+        inventory_info.update(sbom_gate="passed", sbom=bom, inventory_change=change["inventory_change"])
+    except Denied as exc:
+        inventory_info.update(sbom_gate="blocked", reason=str(exc))
+    return {**inventory_info, "name": name, "source": row["source"], "sha256": row["digest"], "configuration": row["config"],
             "gates": json.loads(row["gates"]), "project": p["project"], "environment": p["environment"],
             "evidence": f"candidate/{name}"}
 
@@ -330,6 +399,12 @@ def inspect(root, operation_id=None):
                     "SELECT id,action,target,state,reason FROM operation ORDER BY rowid DESC LIMIT 50")]}
 
 
+def changelog(root):
+    with transaction(root) as (db, p):
+        authorize(p, "inspect")
+        return [json.loads(row["entry"]) for row in db.execute("SELECT entry FROM release_entry ORDER BY rowid")]
+
+
 def run(root):
     with transaction(root) as (db, p):
         authorize(p, "inspect")
@@ -350,12 +425,15 @@ def main():
     cmds.add_parser("inspect").add_argument("operation_id", nargs="?")
     cmds.add_parser("show").add_argument("candidate")
     cmds.add_parser("run")
+    cmds.add_parser("changelog")
     a = parser.parse_args()
     try:
         if a.command == "run":
             sys.stdout.buffer.write(run(a.root))
             return 0
-        if a.command == "candidate":
+        if a.command == "changelog":
+            result = {"entries": changelog(a.root)}
+        elif a.command == "candidate":
             result = stage(a.root, a.name, a.revision)
         elif a.command == "show":
             result = inspect_candidate(a.root, a.candidate)
