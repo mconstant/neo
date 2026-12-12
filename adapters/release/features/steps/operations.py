@@ -454,3 +454,59 @@ def delta_directions(c):
         "add": "added", "remove": "removed", "newer": "upgraded", "older": "downgraded", "pin": "changed"}
     assert rows["newer"]["before"]["hashes"][0]["content"] == ctl.digest(b"1.0.1")
     assert rows["newer"]["after"]["hashes"][0]["content"] == ctl.digest(b"1.0.2")
+
+
+@given("two Git release archives with a changed bundled component")
+def build_archive_pair(c):
+    c.argv = [sys.executable, str(Path(ctl.__file__).with_name("inventory.py"))]
+    c.options = ["--name", "home", "--out", str(c.tmp / "receipts")]
+    for release, version, flags in (("before", "1.0", ("--previous", "--previous-revision", "--previous-components")),
+                                    ("after", "2.0", ("--current", "--revision", "--components"))):
+        data = f"skill {version}".encode()
+        (c.repo / "skill.md").write_bytes(data)
+        (c.repo / "README.md").write_bytes(b"Operator guide\n")
+        git(c, "add", ".")
+        git(c, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", release)
+        sha = git(c, "rev-parse", "HEAD")
+        archive = c.tmp / f"{release}.tar"
+        git(c, "archive", "--format=tar", "-o", str(archive), sha)
+        records = c.tmp / f"{release}.json"
+        records.write_text(json.dumps([{"name":"skill", "version":version, "path":"skill.md",
+                                       "sha256":ctl.digest(data)}]))
+        c.options.extend([flags[0], str(archive), flags[1], sha, flags[2], str(records)])
+
+
+@when("I preview their SBOM comparison twice and verify it")
+def verify_archive_pair(c):
+    for command in ("preview", "preview", "verify"):
+        subprocess.run([*c.argv, command, *c.options], check=True, capture_output=True)
+
+
+@then("the release notes link to the complete measured inventories and delta")
+def check_archive_files(c):
+    folder = c.tmp / "receipts"
+    notes = (folder / "changelog.md").read_text()
+    assert all(f"({f})" in notes for f in ("current.cdx.json", "previous.cdx.json", "delta.json"))
+    assert "upgraded skill (1.0 → 2.0)" in notes
+    current = json.loads((folder / "current.cdx.json").read_bytes())
+    assert [x["name"] for x in current["metadata"]["component"]["components"]] == ["README.md", "skill.md"]
+    assert current["metadata"]["component"]["hashes"][0]["content"] == ctl.digest((c.tmp / "after.tar").read_bytes())
+    assert len(current["components"]) == 1
+
+
+@then("a changed delta, SBOM, archive or component pin blocks verification")
+def tamper_archive_inputs(c):
+    for file in ("receipts/delta.json", "receipts/current.cdx.json", "receipts/previous.cdx.json",
+                 "receipts/changelog.md", "after.tar", "after.json"):
+        path = c.tmp / file
+        original = path.read_bytes()
+        if file.endswith("after.json"):
+            records = json.loads(original)
+            records[0]["sha256"] = "1" * 64
+            path.write_text(json.dumps(records))
+        elif file.endswith(".tar"):
+            path.write_bytes(original + b"changed")
+        else:
+            path.write_bytes(b"{}")
+        assert subprocess.run([*c.argv, "verify", *c.options], capture_output=True).returncode != 0, file
+        path.write_bytes(original)

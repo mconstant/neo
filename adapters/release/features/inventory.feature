@@ -35,3 +35,9 @@ Feature: Know what shipped before promoting the exact artifact
     Given two artifacts assembled with added, removed, upgraded, downgraded and repinned components
     When their inventories are compared
     Then the complete delta identifies every changed component, direction and both component hashes
+
+  Scenario: Verify a Git archive and the measured components from its pinned packaging inputs
+    Given two Git release archives with a changed bundled component
+    When I preview their SBOM comparison twice and verify it
+    Then the release notes link to the complete measured inventories and delta
+    And a changed delta, SBOM, archive or component pin blocks verification
