@@ -483,6 +483,12 @@ def select(ctrl, project, env, choices=None, *, automatic=False):
                 (fingerprint, request_id),
             )
             db.commit()
+            persisted = latest(db, project, env)
+            saved_choices = json.loads(persisted["choices"])
+            payload["saved_request"] = {
+                "id": persisted["id"], "environment": env, "choices": saved_choices,
+                "needs_review": sorted(set(spec["features"]) - saved_choices.keys()),
+            }
             review = review_for(db, policy, row, fingerprint)
             receipt = db.execute(
                 "SELECT report FROM matrix_receipt WHERE fingerprint=?", (fingerprint,)
