@@ -1,5 +1,6 @@
 name: Personal runtime checks
 on:
+  workflow_call:
   pull_request:
     paths: ['adapters/**', '.github/workflows/personal-runtime.yml']
 permissions:
@@ -21,6 +22,7 @@ jobs:
       - run: python3 -m playwright install --with-deps --only-shell chromium
       - run: |
           set -e
+          python3 -m behave adapters/release/lanes/features --format progress
           python3 scripts/validate-plugins.py
           for suite in codex registry release quality; do
             python3 adapters/codex/check.py "adapters/$suite/features"

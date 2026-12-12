@@ -1,0 +1,39 @@
+name: Verify release source
+on:
+  workflow_call:
+    inputs:
+      jobs:
+        description: One required candidate job per line
+        type: string
+        required: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verified:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Load the pinned verifier
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: mconstant/neo
+          ref: 249ac14a884e42d8bf8f3ca10ab3d541ce6643bf
+          persist-credentials: false
+      - name: Verify the tested candidate against the current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+          SOURCE: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          TARGET: ${{ github.base_ref }}
+          REQUIRED: ${{ inputs.jobs }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_REPO" == "$GITHUB_REPOSITORY" && "$TARGET" == main ]]
+          checks=()
+          while IFS= read -r job; do
+            [[ -z "$job" ]] || checks+=(--require "$job")
+          done <<< "$REQUIRED"
+          python3 -I adapters/release/lanes/candidate.py "$GITHUB_REPOSITORY" "$HEAD_BRANCH" "$SOURCE" --base "$BASE" --wait 2100 "${checks[@]}"
