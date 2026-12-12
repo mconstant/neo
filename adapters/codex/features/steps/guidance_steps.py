@@ -5,17 +5,17 @@ from guidance import role_guidance
 
 @given("a project with pinned optional planning guidance")
 def project(c):
-    c.text = b"Keep the current file format."
+    c.skill_text = b"Keep the current file format."
     c.skill = c.root / "sample/SKILL.md"
     c.routes = {"sample": {"plan": {"path": "sample/SKILL.md",
-                                    "sha256": sha256(c.text).hexdigest()}}}
+                                    "sha256": sha256(c.skill_text).hexdigest()}}}
 
 
 @when("planning guidance is requested with the feature {state}")
 def request(c, state):
     if state == "enabled":
         c.skill.parent.mkdir()
-        c.skill.write_bytes(c.text)
+        c.skill.write_bytes(c.skill_text)
     c.guidance = role_guidance(c.root, c.routes, {"sample": state}, "plan")
 
 
@@ -26,7 +26,7 @@ def baseline(c):
 
 @then("the worker receives the registered skill text and digest")
 def enabled(c):
-    assert c.guidance["sample"]["instructions"].encode() == c.text
+    assert c.guidance["sample"]["instructions"].encode() == c.skill_text
     assert c.guidance["sample"]["sha256"] == c.routes["sample"]["plan"]["sha256"]
 
 
