@@ -72,7 +72,14 @@ def independent_review(ctrl, payload, proposer, guard):
             if not permitted() or process.returncode:
                 raise ValueError("independent review did not complete")
             out.seek(0)
-            return attestation(payload, host.result(out))
+            answer = host.result(out)
+            proof = attestation(payload, answer)
+            if proof is None:
+                verdict = json.loads(answer["output"])
+                findings = verdict.get("findings") if isinstance(verdict, dict) else None
+                detail = "; ".join(str(item) for item in findings[:5]) if isinstance(findings, list) else ""
+                raise ValueError(f"Independent review {answer['thread']} blocked: {detail or 'invalid disposition'}")
+            return proof
         finally:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
