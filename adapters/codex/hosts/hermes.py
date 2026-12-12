@@ -9,7 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-REVISION = "56b897886c4709c56b915c6e8b3bf90654052fca"
+# Public NousResearch/hermes-agent Git revision, also linked in hermes_tests/README.md.
+REVISION = "56b897886c4709c56b915c6e8b3bf90654052fca"  # pragma: allowlist secret
 MODEL = re.compile(r"glm-[a-z0-9]+(?:[.-][a-z0-9]+)*\Z")
 LIVE_ENDPOINTS = {"https://api.z.ai/api/paas/v4", "https://api.z.ai/api/coding/paas/v4"}
 LIMIT = 262144

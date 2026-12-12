@@ -67,7 +67,7 @@ Code-defined adapters expose a bounded command and a strict output parser. Host 
 |---|---|---|---|
 | Codex CLI | Configured default or explicit OpenAI model | Read-only planning and review; real CLI event parsing | A selected model requires access through the operator's Codex account |
 | Claude Code | Opus alias or concrete Opus ID, Anthropic | [Native CLI and loopback evidence](hosts/CLAUDE.md), tool denial and direct provider contract | A credentialed Anthropic turn |
-| Hermes Agent | Explicit GLM ID, Z.AI or isolated loopback | One-turn Hermes transport, with isolated test endpoint for reproducibility | A credentialed Z.AI turn |
+| Hermes Agent | Explicit GLM ID, Z.AI or isolated loopback | [One-turn Hermes transport and nine loopback checks](hosts/hermes_tests/README.md) | A credentialed Z.AI turn |
 
 These adapters cover text planning and review. Shell execution, file editing, review authority, release gates and deployment remain with their respective governed operations. Upstream Copilot plugin hooks and sessions have their own host lifecycle.
 
