@@ -67,6 +67,8 @@ def model(policy, catalog):
         raise ValueError("invalid selection recovery compatibility identifier")
     if not re.fullmatch("[0-9a-f]{64}", spec["driver_sha256"]):
         raise ValueError("selection requires a pinned validator")
+    if any(type(catalog[k].get("stateful", False)) is not bool for k in keys):
+        raise ValueError("stateful must be a boolean in the feature catalog")
     return spec
 
 
@@ -236,7 +238,9 @@ def identity(ctrl, policy, catalog, flags, choices):
             ).strip()
         else:
             raise ValueError("unsupported selection runtime " + name)
+    state_cycles = sorted(k for k in spec["features"] if catalog[k].get("stateful"))
     payload = {
+        "state_cycles": state_cycles,
         "project": project,
         "repository": policy["repository"],
         "environment": policy["environment"],
@@ -249,7 +253,11 @@ def identity(ctrl, policy, catalog, flags, choices):
         "selection_features": sorted(spec["features"]),
         "flags": full,
         "settings": policy["settings"],
-        "gates": sorted(set(policy["required_gates"]) | set(spec["gates"])),
+        "gates": sorted(
+            set(policy["required_gates"])
+            | set(spec["gates"])
+            | {"state-cycle:" + k for k in state_cycles}
+        ),
         "policy_sha256": digest(policy),
         "catalog_sha256": digest(catalog),
         "installed_sha256": sealed.hexdigest(),
@@ -332,6 +340,10 @@ def run_driver(driver, payload, guard, seconds):
                 or not report["evidence"]
             ):
                 raise ValueError("incomplete or mismatched exact-selection evidence")
+            for feature in payload["state_cycles"]:
+                gate = "state-cycle:" + feature
+                if report["gates"][gate] == "passed":
+                    verify_cycle(feature, report["evidence"].get(gate))
             return report
         finally:
             try:
@@ -339,6 +351,43 @@ def run_driver(driver, payload, guard, seconds):
             except ProcessLookupError:
                 pass
             process.wait(timeout=2)
+
+
+def verify_cycle(feature, observations):
+    """The trusted project driver records observed data digests after each mode transition."""
+    if (
+        not isinstance(observations, list)
+        or len(observations) != 4
+        or not all(isinstance(o, dict) for o in observations)
+        or any(
+            o.get("enabled") is not enabled
+            for o, enabled in zip(observations, (False, True, False, True))
+        )
+    ):
+        raise ValueError("missing off/on/off/on observations for " + feature)
+    before, enabled, edited, restored = observations
+    for o in observations:
+        if (
+            not isinstance(o.get("store"), str)
+            or not o["store"]
+            or o["store"] != before["store"]
+            or not isinstance(o.get("baseline_sha256"), str)
+            or not re.fullmatch("[a-f0-9]{64}", o["baseline_sha256"])
+        ):
+            raise ValueError(
+                "stateful check requires the same identified store and measured baseline"
+            )
+    if (
+        not isinstance(enabled.get("feature_sha256"), str)
+        or not re.fullmatch("[a-f0-9]{64}", enabled["feature_sha256"])
+        or restored.get("feature_sha256") != enabled["feature_sha256"]
+        or before["baseline_sha256"] != enabled["baseline_sha256"]
+        or edited["baseline_sha256"] == enabled["baseline_sha256"]
+        or restored["baseline_sha256"] != edited["baseline_sha256"]
+    ):
+        raise ValueError(
+            "stateful round trip did not preserve the optional and baseline edits"
+        )
 
 
 def review_for(db, policy, row, fingerprint):

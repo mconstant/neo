@@ -67,3 +67,13 @@ Feature: A maintainer chooses optional features and sees exactly what was tested
   Scenario: Emergency stop interrupts an exact selection test at a bounded boundary
     When a formatter emergency stop arrives during a slow selection test
     Then the checker is interrupted within three seconds and its choice stays pending
+
+  Scenario: A stateful feature must retain both edits in the same store
+    Given annotations is a stateful preference
+    When the checker edits one durable store through off, on, off and on
+    Then the selection receipt proves both baseline and optional edits survived
+
+  Scenario: A passing label cannot replace a stateful round trip
+    Given annotations is a stateful preference
+    When the driver loses an optional edit during the final enable
+    Then the reported pass is rejected and no selection becomes active
