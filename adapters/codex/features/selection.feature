@@ -40,3 +40,21 @@ Feature: A maintainer chooses optional features and sees exactly what was tested
   Scenario: A later choice wins even if an earlier test finishes last
     When a slow enabled request overlaps a later keep-off request
     Then the final active selection is the latest saved one
+
+  Scenario: A passing behavior driver cannot stand in for independent review
+    Given an exact selection requires independent review
+    When I enable the formatter with a checker that reports every gate passed
+    Then the controller records the result and blocks activation for missing independent review
+    When an authorized separate reviewer approves that exact request
+    Then a retry activates the tested selection without another checklist
+
+  Scenario: A stale active matrix is automatically tested before new work starts
+    Given I choose both optional features off
+    When the source changes before another job dispatches
+    Then dispatch automatically obtains fresh passing evidence
+
+  Scenario: Recovery honors a user's explicit keep-off choice
+    Given the current revision has verified both an all-off and an enabled formatter selection
+    When a post-activation failure requests recovery
+    Then the verified compatible all-off selection is restored with its original receipt
+    And the requested selection stays saved without a reminder

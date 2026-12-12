@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 # Isolated-mode CLI imports adapters only from this trusted installation.
 sys.path.insert(0, str(HERE))
 import hosts
+import selection
 
 
 class Blocked(ValueError):
@@ -93,6 +94,8 @@ def load_policy(config, project):
         raise Blocked("unsupported environment")
     if "runtime" in policy:
         hosts.validate(policy["runtime"], policy["principals"])
+    if "selection" in policy:
+        selection.model(policy, features)
     return policy, features, flags
 
 
@@ -115,6 +118,7 @@ class Control:
             CREATE TABLE IF NOT EXISTS stop(project,feature,PRIMARY KEY(project,feature));
             CREATE TABLE IF NOT EXISTS event(project,id,kind,detail,at DEFAULT CURRENT_TIMESTAMP);
             """)
+            db.executescript(selection.SCHEMA)
 
     @contextmanager
     def db(self):
@@ -122,6 +126,15 @@ class Control:
             db.row_factory = sqlite3.Row
             with db:
                 yield db
+
+    def selection_review(self, payload, proposer, guard):
+        """Use the independently authorized read-only reviewer from this installed runtime."""
+        policy, _, _ = self.policy(payload["project"], "feature-select")
+        if not selection.allowed(policy, "feature-attest", "role:codex-matrix-review"):
+            return None
+        from matrix_reviewer import independent_review
+
+        return independent_review(self, payload, proposer, guard)
 
     def policy(self, project, action):
         policy, features, flags = load_policy(self.config, project)
@@ -133,6 +146,38 @@ class Control:
 
     def effective(self, db, project, action="status"):
         policy, catalog, flags = self.policy(project, action)
+        current = selection.active(db, project, policy["environment"])
+        unverified = set()
+        if current and "selection" in policy:
+            choices = json.loads(current["choices"])
+            if (
+                selection.freshness(
+                    self, policy, catalog, flags, choices, current["fingerprint"]
+                )
+                != "current"
+            ):
+                unverified = {k for k in choices if choices[k] != flags.get(k)}
+        flags = selection.active_flags(db, policy, flags)
+        return self.resolve_effective(db, project, policy, catalog, flags, unverified)
+
+    def job_effective(self, db, project, request, action):
+        policy, catalog, flags = self.policy(project, action)
+        pin = db.execute(
+            "SELECT flags FROM job_preferences WHERE project=? AND job=?",
+            (project, request),
+        ).fetchone()
+        if pin:
+            saved = json.loads(pin["flags"])
+            flags.update(
+                {
+                    k: saved[k]
+                    for k in policy.get("selection", {}).get("features", [])
+                    if k in saved
+                }
+            )
+        return self.resolve_effective(db, project, policy, catalog, flags)
+
+    def resolve_effective(self, db, project, policy, catalog, flags, unverified=()):
         stopped = {
             row[0]
             for row in db.execute(
@@ -148,6 +193,8 @@ class Control:
                 return "stopped"
             if not flags[key]:
                 return "disabled"
+            if key in unverified:
+                return "blocked"
             if any(
                 resolve(dep, path | {key}) != "enabled"
                 for dep in catalog[key]["requires"]
@@ -241,6 +288,8 @@ class Control:
                     return dict(existing)
                 base = existing["base"]
             else:
+                if "selection" in policy:
+                    selection.ensure_dispatch(self, project)
                 base = git(
                     repo,
                     "rev-parse",
@@ -254,6 +303,12 @@ class Control:
                     flags = self.effective(db, project, "start")["features"]
                     if flags["dispatch"] != "enabled":
                         raise Blocked("dispatch " + flags["dispatch"])
+                    _, _, defaults = self.policy(project, "start")
+                    pin = selection.active_flags(db, policy, defaults)
+                    db.execute(
+                        "INSERT INTO job_preferences VALUES(?,?,?)",
+                        (project, request, selection.encode(pin)),
+                    )
                     for dep in deps:
                         row = db.execute(
                             "select state from job where project=? and id=?",
@@ -442,7 +497,7 @@ class Control:
             ).fetchone()
             if not row or row["state"] in ("allocating", "completed"):
                 raise Blocked("job unavailable")
-            config = self.effective(db, project, feature)
+            config = self.job_effective(db, project, request, feature)
             states = config["features"]
             if states[feature] != "enabled":
                 raise Blocked(feature + " " + states[feature])
@@ -628,7 +683,10 @@ class Control:
             )
             fingerprint = hashlib.sha256(identity.encode()).hexdigest()
             artifact = self.state / f"{project}.{request}.{role}.{fingerprint}.json"
-            if self.effective(db, project, role)["features"][role] != "enabled":
+            if (
+                self.job_effective(db, project, request, role)["features"][role]
+                != "enabled"
+            ):
                 raise Blocked("role disabled or stopped")
             if artifact.exists():
                 return read(artifact)
@@ -733,7 +791,7 @@ class Control:
     ):
         with self.db() as db:
             db.execute("begin immediate")
-            states = self.effective(db, project, feature)["features"]
+            states = self.job_effective(db, project, request, feature)["features"]
             if states[feature] != "enabled" or (
                 watch_video and states["video"] != "enabled"
             ):
@@ -770,7 +828,9 @@ class Control:
                 with self.db() as db:
                     if authorized is not None and not authorized():
                         raise Blocked("runtime route revoked")
-                    states = self.effective(db, project, feature)["features"]
+                    states = self.job_effective(db, project, request, feature)[
+                        "features"
+                    ]
                     if feature == "pairwise":
                         self.policy(project, "browser")
                     if states[feature] != "enabled" or (
@@ -806,6 +866,11 @@ def main():
     args.add_argument(
         "action",
         choices=[
+            "feature-review",
+            "feature-select",
+            "feature-retry",
+            "feature-attest",
+            "feature-recover",
             "quality",
             "start",
             "status",
@@ -833,7 +898,17 @@ def main():
         read(Path(os.environ["NEO_CHECKOUTS"])),
         "github:" + identity,
     )
-    if a.action == "quality":
+    if a.action == "feature-review":
+        result = selection.checklist(c, a.project)
+    elif a.action == "feature-select":
+        result = selection.select(c, a.project, a.id, json.loads(a.text))
+    elif a.action == "feature-retry":
+        result = selection.select(c, a.project, a.id)
+    elif a.action == "feature-recover":
+        result = selection.recover(c, a.project, a.id, a.text)
+    elif a.action == "feature-attest":
+        result = selection.attest(c, a.project, a.id, a.text)
+    elif a.action == "quality":
         result = c.quality(a.project, a.id, a.text)
     elif a.action == "start":
         result = c.start(a.project, a.id, a.text, a.depends)
@@ -847,6 +922,8 @@ def main():
         with c.db() as db:
             result = c.effective(db, a.project)
             if a.action == "status":
+                if "selection" in c.policy(a.project, "status")[0]:
+                    result["feature_review"] = selection.checklist(c, a.project)
                 result["jobs"] = [
                     dict(row)
                     for row in db.execute(
@@ -854,6 +931,11 @@ def main():
                     )
                 ]
     print(json.dumps(result, indent=2))
+    if (
+        a.action in ("feature-select", "feature-retry")
+        and result["request"]["status"] != "active"
+    ):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
