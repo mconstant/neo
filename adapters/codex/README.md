@@ -42,3 +42,31 @@ Each Git common directory has an allocation mutex. Trusted configured hooks run 
 GNU timeout inherits the task lock, so a controller crash leaves the executing worker's slot reserved until the worker exits. The test terminates a synthetic controller, verifies duplicate work is denied and recovers the job after its bounded child exits. A failed partial Git checkout with inconsistent identity is left reserved for inspection. The controller counts allocation, role and quality attempts, applies per-input retry limits and retains numbered failure receipts for quality and model work.
 
 Quality evidence is pinned to source revision, project, job, effective configuration and adapter inputs. Replaying a successful check returns its original receipt. A receipt describes the original execution; video and traces still follow their retention limit. The shipped pairwise model executes actual Chromium video cases, so it requires browser authorization and effective browser and video controls. A video stop cancels an in-flight model. Model review pins an exact commit on the registered task branch and requires a clean working tree. If the source advances during evaluation, review fails and the maintainer requests a fresh review of the new revision.
+
+## Host and model routing
+
+The controller owns project identity, authorization, Git isolation, retries, evidence and releases. A text worker receives the bounded plan or review input in a private temporary directory. Its only result is a text receipt. This boundary supports repositories using different languages and build systems. Each project's validation and release commands remain specific to its stack.
+
+Versioned project policy may select an installed host and model independently for plan and review. The actor must have both the action grant and a routing grant for the named profile. With no runtime section, existing callers use the original Codex CLI with its configured default model. An unavailable model or a revoked grant fails the request. The controller never changes provider automatically. A completed plan cannot be replayed under a different profile.
+
+```json
+{
+  "runtime": {
+    "profiles": {
+      "development": {"host": "codex", "provider": "openai", "model": null}
+    },
+    "roles": {"plan": "development", "review": "development"},
+    "grants": {"github:85532172": ["development"]}
+  }
+}
+```
+
+Code-defined adapters expose a bounded command and a strict output parser. Host names, provider names and model IDs are data. A profile cannot supply executable paths, policy, extra tools or shell commands. A receipt includes its source revision, configured host/provider/model, profile, input digest and the runtime-reported model when the host provides it. A default model or moving alias can change between runs. Pin an available concrete model when repeatability requires one.
+
+| Host | Model / provider | Verified behavior | Remaining external verification |
+|---|---|---|---|
+| Codex CLI | Configured default or explicit OpenAI model | Read-only planning and review; real CLI event parsing | A selected model requires access through the operator's Codex account |
+| Claude Code | Opus alias or concrete Opus ID, Anthropic | [Native CLI and loopback evidence](hosts/CLAUDE.md), tool denial and direct provider contract | A credentialed Anthropic turn |
+| Hermes Agent | Explicit GLM ID, Z.AI or isolated loopback | One-turn Hermes transport, with isolated test endpoint for reproducibility | A credentialed Z.AI turn |
+
+These adapters cover text planning and review. Shell execution, file editing, review authority, release gates and deployment remain with their respective governed operations. Upstream Copilot plugin hooks and sessions have their own host lifecycle.

@@ -1,12 +1,10 @@
 """Trusted single-host controller. Generated extensions never execute in this process."""
 
 import argparse
-from contextlib import closing, contextmanager
 import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import signal
 import sqlite3
@@ -14,9 +12,14 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import closing, contextmanager
+from pathlib import Path
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\Z")
 HERE = Path(__file__).resolve().parent
+# Isolated-mode CLI imports adapters only from this trusted installation.
+sys.path.insert(0, str(HERE))
+import hosts
 
 
 class Blocked(ValueError):
@@ -41,6 +44,15 @@ def read(path):
     return json.loads(path.read_text())
 
 
+def worker_seconds(policy):
+    limits = policy["limits"]
+    return (
+        limits["worker_seconds"]
+        if "worker_seconds" in limits
+        else limits["codex_seconds"]
+    )
+
+
 def load_policy(config, project):
     catalog = read(config / "features.json")
     policy = read(config / (slug(project) + ".json"))
@@ -60,10 +72,7 @@ def load_policy(config, project):
     for key, spec in features.items():
         if type(flags[key]) != bool or set(spec["requires"]) - features.keys():
             raise Blocked("invalid feature " + key)
-    if (
-        not 1 <= policy["writer_limit"] <= 8
-        or not 1 <= policy["limits"]["codex_seconds"] <= 300
-    ):
+    if not 1 <= policy["writer_limit"] <= 8 or not 1 <= worker_seconds(policy) <= 300:
         raise Blocked("resource limit outside supported range")
     if not re.fullmatch(
         r"https://github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+[.]git",
@@ -82,6 +91,8 @@ def load_policy(config, project):
         raise Blocked("invalid dependency limit")
     if policy["environment"] != "local-development":
         raise Blocked("unsupported environment")
+    if "runtime" in policy:
+        hosts.validate(policy["runtime"], policy["principals"])
     return policy, features, flags
 
 
@@ -568,6 +579,13 @@ class Control:
 
     def worker(self, project, request, role):
         policy, _, _ = self.policy(project, role)
+        name, profile = hosts.select(policy, self.principal, role)
+        host = hosts.adapter(profile["host"])
+
+        def authorized():
+            live, _, _ = self.policy(project, role)
+            return hosts.select(live, self.principal, role) == (name, profile)
+
         with self.lock(project, request) as job_lock, self.db() as db:
             job = db.execute(
                 "select * from job where project=? and id=?", (project, request)
@@ -592,7 +610,16 @@ class Control:
                     "patch": patch,
                 }
             )
-            fingerprint = hashlib.sha256(prompt.encode()).hexdigest()
+            identity = json.dumps(
+                {
+                    "prompt": prompt,
+                    "profile": name,
+                    "route": profile,
+                    "adapter_version": 1,
+                },
+                sort_keys=True,
+            )
+            fingerprint = hashlib.sha256(identity.encode()).hexdigest()
             artifact = self.state / f"{project}.{request}.{role}.{fingerprint}.json"
             if self.effective(db, project, role)["features"][role] != "enabled":
                 raise Blocked("role disabled or stopped")
@@ -614,27 +641,7 @@ class Control:
             ):
                 source.write(prompt.encode())
                 source.seek(0)
-                cmd = [
-                    "codex",
-                    "exec",
-                    "--ignore-user-config",
-                    "--ignore-rules",
-                    "--ephemeral",
-                    "--skip-git-repo-check",
-                    "-s",
-                    "read-only",
-                    "-c",
-                    'approval_policy="never"',
-                ]
-                for feature in [
-                    "apps",
-                    "plugins",
-                    "shell_tool",
-                    "multi_agent",
-                    "in_app_browser",
-                ]:
-                    cmd.extend(["--disable", feature])
-                cmd.extend(["--json", "-"])
+                cmd = host.command(profile, cwd)
                 self.supervise(
                     project,
                     request,
@@ -643,26 +650,14 @@ class Control:
                     cwd,
                     source,
                     out,
-                    policy["limits"]["codex_seconds"],
+                    worker_seconds(policy),
                     job_lock=job_lock,
+                    authorized=authorized,
                 )
                 out.seek(0)
-                session = None
-                messages = []
-                completed = False
-                for line in out:
-                    event = json.loads(line)
-                    if event["type"] == "thread.started":
-                        session = event["thread_id"]
-                    if (
-                        event["type"] == "item.completed"
-                        and event["item"]["type"] == "agent_message"
-                    ):
-                        messages.append(event["item"]["text"])
-                    if event["type"] == "turn.completed":
-                        completed = True
-                if not (session and completed and messages):
-                    raise Blocked("incomplete Codex event stream")
+                answer = host.result(out)
+                if not authorized():
+                    raise Blocked("runtime route changed during execution")
                 if (
                     self.source_revision(project, job, clean=role == "review")
                     != revision
@@ -671,10 +666,11 @@ class Control:
                 result = {
                     "job": request,
                     "role": role,
-                    "thread": session,
+                    "profile": name,
+                    "runtime": profile,
+                    **answer,
                     "input_sha256": fingerprint,
                     "revision": revision,
-                    "output": messages[-1],
                 }
                 temp = artifact.with_suffix(".tmp")
                 temp.write_text(json.dumps(result))
@@ -726,6 +722,7 @@ class Control:
         seconds,
         watch_video=False,
         job_lock=None,
+        authorized=None,
     ):
         with self.db() as db:
             db.execute("begin immediate")
@@ -736,6 +733,8 @@ class Control:
                 raise Blocked("dispatch stopped")
             if feature == "pairwise":
                 self.policy(project, "browser")
+            if authorized is not None and not authorized():
+                raise Blocked("runtime route revoked")
             process = subprocess.Popen(
                 [
                     "prlimit",
@@ -762,6 +761,8 @@ class Control:
         try:
             while process.poll() is None:
                 with self.db() as db:
+                    if authorized is not None and not authorized():
+                        raise Blocked("runtime route revoked")
                     states = self.effective(db, project, feature)["features"]
                     if feature == "pairwise":
                         self.policy(project, "browser")
