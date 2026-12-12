@@ -1,0 +1,48 @@
+name: Tested candidate
+on:
+  push:
+    branches: ['beta/**', 'release/**']
+permissions:
+  contents: read
+jobs:
+  lane:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check the beta switch
+        env:
+          DISABLED: ${{ vars.BETA_BUILDS_DISABLED }}
+        run: |
+          if [[ "$GITHUB_REF_NAME" == beta/* && "$DISABLED" == true ]]; then
+            echo 'Beta builds disabled' >&2
+            exit 1
+          fi
+  manifests:
+    needs: lane
+    uses: ./.github/workflows/validate.yml
+  runtime:
+    needs: lane
+    uses: ./.github/workflows/personal-runtime.yml
+  package:
+    needs: [manifests, runtime]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: mkdir -p bundle
+      - run: |
+          git archive --format=tar.gz -o bundle/neo.tar.gz HEAD
+      - name: Identify the tested files
+        working-directory: bundle
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$GITHUB_SHA" > SOURCE
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: beta-${{ github.sha }}-${{ github.run_attempt }}
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 14
