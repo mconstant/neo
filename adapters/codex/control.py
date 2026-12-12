@@ -304,7 +304,24 @@ class Control:
                     flags = self.effective(db, project, "start")["features"]
                     if flags["dispatch"] != "enabled":
                         raise Blocked("dispatch " + flags["dispatch"])
-                    _, _, defaults = self.policy(project, "start")
+                    live_policy, _, defaults = self.policy(project, "start")
+                    if live_policy != policy:
+                        raise Blocked("dispatch policy changed before reservation")
+                    current = selection.active(db, project, policy["environment"])
+                    if current:
+                        receipt = db.execute(
+                            "SELECT identity FROM matrix_receipt WHERE fingerprint=?",
+                            (current["fingerprint"],),
+                        ).fetchone()
+                        if not receipt or json.loads(receipt[0])["revision"] != base:
+                            raise Blocked(
+                                "dispatch base differs from the tested selection"
+                            )
+                        if any(
+                            flags.get(k) == "blocked"
+                            for k in json.loads(current["choices"])
+                        ):
+                            raise Blocked("active selection lacks current evidence")
                     pin = selection.active_flags(db, policy, defaults)
                     db.execute(
                         "INSERT INTO job_preferences VALUES(?,?,?)",

@@ -58,3 +58,12 @@ Feature: A maintainer chooses optional features and sees exactly what was tested
     When a post-activation failure requests recovery
     Then the verified compatible all-off selection is restored with its original receipt
     And the requested selection stays saved without a reminder
+
+  Scenario: An unrelated checkout branch cannot select the tested source
+    Given the worktree contains a later commit outside the registered project branch
+    When I enable the formatter and start a job from the registered branch
+    Then the receipt and the job both name the registered branch commit
+
+  Scenario: Emergency stop interrupts an exact selection test at a bounded boundary
+    When a formatter emergency stop arrives during a slow selection test
+    Then the checker is interrupted within three seconds and its choice stays pending

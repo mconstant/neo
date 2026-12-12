@@ -32,7 +32,7 @@ data = Path(r['checkout']).parent
 with (data / 'runs').open('a') as log: log.write(r['fingerprint']+'\\n')
 if r['flags']['formatter'] and (data/'slow').is_file():
     (data/'started').touch()
-    time.sleep(1)
+    time.sleep(20)
 out = Path('sample.txt')
 out.write_text('a b' if r['flags']['formatter'] else 'a  b')
 expected = 'a b' if r['flags']['formatter'] else 'a  b'
@@ -199,6 +199,7 @@ def none(c):
 @when("the project commit changes and I retry the selection")
 def advance(c):
     git(c.repo, "commit", "--allow-empty", "-m", "update")
+    git(c.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     c.retried = selection.select(c.ctrl, "one", ENV)
 
 
@@ -278,6 +279,7 @@ def verified(c):
 @when("the source changes before another job dispatches")
 def stale(c):
     git(c.repo, "commit", "--allow-empty", "-m", "new source")
+    git(c.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     assert selection.checklist(c.ctrl, "one")["evidence_currency"] == "stale"
     c.ctrl.start("one", "next", "next change", [])
 
@@ -320,3 +322,58 @@ def fallback(c):
 def no_nag(c):
     assert not c.view["needs_review"] and c.view["choices"]["formatter"]["chosen"]
     assert "synthetic failed health" in c.view["request"]["reason"]
+
+
+@given("the worktree contains a later commit outside the registered project branch")
+def unrelated(c):
+    c.registered = git(c.repo, "rev-parse", "refs/remotes/origin/main")
+    git(c.repo, "switch", "-c", "unrelated")
+    git(c.repo, "commit", "--allow-empty", "-m", "unrelated work")
+
+
+@when("I enable the formatter and start a job from the registered branch")
+def selected_branch(c):
+    c.view = c.select(ON)
+    c.job = c.ctrl.start("one", "scoped", "scoped", [])
+
+
+@then("the receipt and the job both name the registered branch commit")
+def same_branch(c):
+    assert c.view["request"]["status"] == "active"
+    with c.ctrl.db() as db:
+        identity = json.loads(
+            db.execute("SELECT identity FROM matrix_receipt").fetchone()[0]
+        )
+    assert (
+        c.job["base"]
+        == identity["revision"]
+        == c.registered
+        != git(c.repo, "rev-parse", "HEAD")
+    )
+
+
+@when("a formatter emergency stop arrives during a slow selection test")
+def interrupt(c):
+    (c.root / "slow").touch()
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(c.select, ON)
+        limit = time.monotonic() + 3
+        while not (c.root / "started").exists():
+            assert time.monotonic() < limit
+            time.sleep(0.01)
+        start = time.monotonic()
+        c.ctrl.switch("one", "formatter", True)
+        c.view = running.result(timeout=3)
+        c.time_to_stop = time.monotonic() - start
+
+
+@then("the checker is interrupted within three seconds and its choice stays pending")
+def interrupted(c):
+    assert c.time_to_stop < 3
+    assert c.view["request"]["status"] == "blocked"
+    assert "interrupted" in c.view["request"]["reason"]
+    assert (
+        c.view["choices"]["formatter"]["chosen"]
+        and not c.view["choices"]["formatter"]["active"]
+    )
+    assert not c.view["verified_receipt"]
