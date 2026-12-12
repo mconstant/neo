@@ -44,3 +44,41 @@ def blocked(c):
         assert "differs" in str(error)
     else:
         raise AssertionError("modified guidance was loaded")
+
+
+@given("an independently enrolled matrix reviewer")
+def enrolled(c):
+    c.payload = {"project": "home", "environment": "local-development", "revision": "a" * 40,
+                 "fingerprint": "b" * 64}
+
+
+@when("a fresh session approves an exact passing test report")
+def approves(c):
+    import json
+    from matrix_reviewer import attestation
+    c.reply = {"thread": "independent-session", "output": json.dumps({
+        "fingerprint": c.payload["fingerprint"], "verdict": "approved", "findings": []})}
+    c.attestation = attestation(c.payload, c.reply)
+
+
+@then("the attestation identifies that session and the tested selection")
+def bound(c):
+    assert c.attestation["session"] == c.reply["thread"]
+    assert c.attestation["fingerprint"] == c.payload["fingerprint"]
+    assert c.attestation["reviewer"] == "role:codex-matrix-review"
+    assert len(c.attestation["evidence_sha256"]) == 64
+
+
+@when("the same role session returns findings")
+def finds(c):
+    import json
+    from matrix_reviewer import attestation
+    reply = json.loads(c.reply["output"])
+    reply["findings"] = ["The audit omits the selected project."]
+    c.reply["output"] = json.dumps(reply)
+    c.attestation = attestation(c.payload, c.reply)
+
+
+@then("its review does not approve activation")
+def refuses(c):
+    assert c.attestation is None
