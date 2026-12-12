@@ -87,6 +87,7 @@ def distribute(receipt, actor_id):
     require(type(actor_id) is int and actor["id"] == actor_id, "actor outside tester publication scope")
     access = gh("api", f"repos/{repo}/collaborators/{actor['login']}/permission")
     require(access["role_name"] in ("maintain", "admin"), "maintainer access required")
+    check_source(receipt["branch"], sha)
     tag = "beta-" + sha
     name = tag + ".zip"
     with tempfile.TemporaryDirectory() as scratch:
@@ -101,7 +102,13 @@ def distribute(receipt, actor_id):
         existing = subprocess.run(["gh","api",ref],capture_output=True,text=True)
         if existing.returncode:
             require("HTTP 404" in existing.stderr, "release lookup failed")
-            subprocess.run(["gh","release","create",tag,str(path),"--repo",repo,"--target",sha,
+            tag_ref = f"repos/{repo}/git/ref/tags/{tag}"
+            lookup = subprocess.run(["gh","api",tag_ref],capture_output=True,text=True)
+            if lookup.returncode:
+                require("HTTP 404" in lookup.stderr, "tag lookup failed")
+                gh("api","--method","POST",f"repos/{repo}/git/refs","-f",f"ref=refs/tags/{tag}","-f",f"sha={sha}")
+            require(gh("api", tag_ref)["object"]["sha"] == sha, "conflicting immutable beta tag")
+            subprocess.run(["gh","release","create",tag,str(path),"--repo",repo,"--verify-tag",
                             "--prerelease","--latest=false","--title",tag,"--notes",
                             f"Tester build from {sha}.\n\n{receipt['url']}\n\nArchive {digest}"],check=True)
         published = gh("api", ref)
