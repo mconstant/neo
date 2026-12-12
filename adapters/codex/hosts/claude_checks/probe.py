@@ -9,6 +9,7 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import claude
@@ -96,7 +97,7 @@ def main():
         # launcher excludes endpoint overrides and all alternate-provider credentials.
         env = claude.environment(scratch)
         env.update(
-            ANTHROPIC_API_KEY="synthetic-fixture",
+            ANTHROPIC_API_KEY=str(uuid4()),
             ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}",
         )
         try:

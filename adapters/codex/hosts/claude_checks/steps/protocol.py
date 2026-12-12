@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from uuid import uuid4
 
 import claude
 from behave import given, then, when
@@ -22,6 +23,7 @@ def trusted(c):
 
 @when("its isolated CLI process is launched with synthetic credentials")
 def launch(c):
+    fixture_value = str(uuid4())
     fake = c.root / "claude"
     fake.write_text(
         "#!"
@@ -32,21 +34,21 @@ if sys.argv[1:]==["--version"]:
     print("2.1.341 (Claude Code)")
 else:
     print(json.dumps({"argv":sys.argv[1:],"env_keys":sorted(os.environ),
-                      "fixture_key":os.environ.get("ANTHROPIC_API_KEY")=="fake-key","stdin":sys.stdin.read()}))
-"""
+                      "fixture_key":os.environ.get("ANTHROPIC_API_KEY")==FIXTURE_VALUE,"stdin":sys.stdin.read()}))
+""".replace("FIXTURE_VALUE", repr(fixture_value))
     )
     fake.chmod(0o700)
     env = {
         **os.environ,
         "NEO_CLAUDE_BIN": str(fake),
-        "ANTHROPIC_API_KEY": "fake-key",
-        "FAKE_ROLE_SECRET": "private",
+        "ANTHROPIC_API_KEY": fixture_value,
+        "FAKE_ROLE_SECRET": str(uuid4()),
         "ANTHROPIC_BASE_URL": "http://example.invalid",
         "CLAUDE_CODE_USE_BEDROCK": "1",
-        "GH_TOKEN": "private",
+        "GH_TOKEN": str(uuid4()),
     }
     args = claude.command(c.profile, c.cwd)
-    assert all("fake-key" not in arg for arg in args)
+    assert all(fixture_value not in arg for arg in args)
     run = subprocess.run(
         args,
         cwd=c.cwd,
