@@ -156,6 +156,8 @@ class Evaluation(unittest.TestCase):
         case = {**self.ds["cases"][0], "outputs":[None]}
         with self.assertRaisesRegex(ValueError, "requires output"):
             runner.grade(case, {"calls":case["trajectories"][0]})
+        with self.assertRaisesRegex(ValueError, "requires output"):
+            runner.grade(case, {})
         self.assertEqual(runner.grade(case, {"calls":case["trajectories"][0], "output":None})[0], "passed")
 
     def test_controller_lifecycle(self):
