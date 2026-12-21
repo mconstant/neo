@@ -81,6 +81,7 @@ class Contracts(unittest.TestCase):
         self.assertEqual(group["arms"]["reference"]["graded"], 0)
         self.assertEqual(len(group["vs_baseline"]["challenger"]["changes"]), 16)
         self.assertEqual(view.blind(receipt, "reference", "challenger", None), ([], {}))
-        denied = {k: v for k, v in receipt.items() if k not in {"receipt_digest", "blind_export"}}
-        with self.assertRaisesRegex(ValueError, "not enrolled"):
-            view.blind(view.seal(denied), "reference", "challenger", None)
+        receipt["analysis"]["dispatcher"]["arms"]["reference"]["mean_score"] = 1.0
+        del receipt["receipt_digest"]
+        with self.assertRaisesRegex(ValueError, "derived analysis"):
+            view.trace(view.seal(receipt))
