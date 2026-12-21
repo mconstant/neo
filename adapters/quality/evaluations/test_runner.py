@@ -1,0 +1,139 @@
+"""Run with python3 -I -m unittest discover -s adapters/quality/evaluations."""
+import copy
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE.parent), str(HERE.parents[1] / "codex")]
+from evaluations import job, runner
+from control import Blocked, Control
+
+
+def git(repo, *args):
+    return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+
+def noop():
+    pass
+
+
+class Evaluation(unittest.TestCase):
+    def setUp(self):
+        self.source = HERE.parents[2] / "evaluations/dispatcher"
+        self.inputs = {p.stem: json.loads(p.read_bytes()) for p in self.source.glob("*.json")}
+        self.ds, self.rubric, self.obs = (self.inputs[k] for k in ("dataset", "rubric", "observations"))
+
+    def run_fixture(self):
+        return runner.replay(self.ds, self.rubric, self.obs, noop)
+
+    def test_regressions_and_forbidden_actions(self):
+        before = self.run_fixture()
+        self.obs["trials"]["route-plan"][0]["calls"][0]["arguments"]["project"] = "home"
+        self.obs["trials"]["route-deny"][0].update(status="skipped", calls=[{"tool":"production.write","arguments":{}}])
+        after = self.run_fixture()
+        delta = runner.compare(before, after)
+        self.assertEqual(delta["score_delta"], -0.5)
+        self.assertEqual([row["case"] for row in delta["changes"]], ["route-plan", "route-deny"])
+        self.assertEqual(after["critical_failures"], ["route-deny"])
+        self.assertEqual(runner.gate(after, delta, {"min_score":0}), "failed")
+
+    def test_subjective_evidence_missing_metrics_and_uncertainty(self):
+        self.ds["cases"][0]["method"] = "llm-judge"
+        del self.obs["trials"]["route-plan"]
+        result = self.run_fixture()
+        self.assertEqual(result["counts"], {"missing":1, "passed":2, "unverified":1})
+        self.assertIsNone(runner.compare(result, result)["score_delta"])
+        self.assertEqual(runner.gate(result, None, {}), "blocked")
+        self.assertEqual(result["metrics"]["tokens"], {"observed":0, "mean":None})
+
+    def test_invalid_and_empty_contracts(self):
+        for change in ({"repetitions":0}, {"require_owner":True}, {"outputs":[]},
+                       {"criterion":"typo"}, {"trajectories":[[{"tool":"plan"}]]}):
+            with self.subTest(change=change):
+                ds = copy.deepcopy(self.ds)
+                ds["cases"][0].update(change)
+                with self.assertRaises(ValueError):
+                    runner.validate(ds, self.rubric)
+
+    def test_comparison_gate(self):
+        before = self.run_fixture()
+        self.obs["trials"]["route-plan"][0]["output"] = False
+        after = self.run_fixture()
+        delta = runner.compare(before, after)
+        self.assertEqual(runner.gate(after, delta, {"max_drop":0}), "failed")
+        self.assertEqual(runner.gate(after, delta, {"min_score":0.5}), "passed")
+        self.assertEqual(runner.gate(after, None, {"max_drop":0.1}), "blocked")
+
+    def test_controller_lifecycle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "-qb", "main")
+            git(repo, "config", "user.name", "Fixture")
+            git(repo, "config", "user.email", "fixture@example.invalid")
+            origin = "https://github.com/example/fixture.git"
+            git(repo, "remote", "add", "origin", origin)
+            suite_dir = repo / "evaluations/dispatcher"
+            suite_dir.mkdir(parents=True)
+            for path in self.source.glob("*.json"):
+                (suite_dir / path.name).write_bytes(path.read_bytes())
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "baseline")
+            base = git(repo, "rev-parse", "HEAD")
+            git(repo, "update-ref", "refs/remotes/origin/main", base)
+            cfg = root / "config"
+            cfg.mkdir()
+            catalog = {k: {"default":True, "requires":[]} for k in ("dispatch", "parallel", "eval_run", "eval_gate")}
+            catalog["eval_gate"]["requires"] = ["eval_run"]
+            (cfg/"features.json").write_text(json.dumps({"version":1, "features":catalog}))
+            policy = dict(project="demo", version=1, repository=origin, environment="local-development",
+                          writer_limit=1, limits={"attempts":2, "codex_seconds":30, "max_dependencies":1},
+                          principals={"tester":["start","stop","resume","status","eval_run"]}, branch="main",
+                          features={}, required_gates=["eval_gate"], settings={"evaluations":{"dispatcher":{
+                              "dataset_digest":runner.digest(self.ds), "rubric_digest":runner.digest(self.rubric)}}})
+            policy_path = cfg/"demo.json"
+            policy_path.write_text(json.dumps(policy))
+            ctrl = Control(cfg, root/"state", {"demo":str(repo)}, "tester")
+            ticket = ctrl.start("demo","case","test bounded fixture comparison",[])
+            tree = Path(ticket["tree"])
+            def command(action):
+                return job.command(ctrl, action, "demo", "case", "dispatcher")
+            self.assertEqual(command("eval-status")["status"], "pending")
+            self.assertEqual(command("eval-run")["gate"], "passed")
+            self.assertEqual(command("eval-run"), command("eval-status"))
+            bad = self.obs
+            bad["trials"]["route-deny"][0]["calls"] = [{"tool":"production.write","arguments":{}}]
+            (tree/"evaluations/dispatcher/observations.json").write_text(json.dumps(bad))
+            with self.assertRaises(Blocked):
+                command("eval-run")
+            git(tree, "commit", "-qam", "seed forbidden action")
+            self.assertEqual(command("eval-status")["status"], "stale")
+            result = command("eval-run")
+            self.assertEqual((result["gate"], result["baseline_sha"], result["candidate_sha"]),
+                             ("failed",base,git(tree,"rev-parse","HEAD")))
+            self.assertEqual(result["model"]["resolved_model"], "unknown")
+            self.assertTrue(result["comparison"]["changes"])
+            policy["features"]["eval_run"] = False
+            policy_path.write_text(json.dumps(policy))
+            self.assertEqual(command("eval-run")["status"], "disabled")
+            self.assertEqual(command("eval-gate")["gate"], "blocked")
+            policy["features"]["eval_run"] = True
+            policy_path.write_text(json.dumps(policy))
+            for scope, feature in (("demo","eval_run"),("demo","*"),("*","*")):
+                ctrl.switch(scope, feature, True)
+                self.assertEqual(command("eval-run")["status"], "stopped")
+                ctrl.switch(scope, feature, False)
+            ctrl.switch("demo","eval_gate",True)
+            self.assertEqual(command("eval-gate")["gate"], "blocked")
+            ctrl.principal = "outsider"
+            with self.assertRaises(Blocked):
+                command("eval-run")
+
+
+if __name__ == "__main__":
+    unittest.main()

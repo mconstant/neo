@@ -904,6 +904,9 @@ def main():
             "feature-attest",
             "feature-recover",
             "quality",
+            "eval-run",
+            "eval-status",
+            "eval-gate",
             "start",
             "status",
             "effective",
@@ -942,6 +945,11 @@ def main():
         result = selection.recover(c, a.project, a.id, a.text)
     elif a.action == "feature-attest":
         result = selection.attest(c, a.project, a.id, a.text)
+    elif a.action in {"eval-run", "eval-status", "eval-gate"}:
+        sys.path.insert(0, str(HERE.parent / "quality"))
+        from evaluations.job import command
+
+        result = command(c, a.action, a.project, a.id, a.text)
     elif a.action == "quality":
         result = c.quality(a.project, a.id, a.text)
     elif a.action == "start":
@@ -965,6 +973,10 @@ def main():
                     )
                 ]
     print(json.dumps(result, indent=2))
+    if a.action == "eval-gate" and result.get("gate") != "passed":
+        raise SystemExit(1)
+    if a.action == "eval-run" and result.get("status") != "passed":
+        raise SystemExit(1)
     if (
         a.action in ("feature-select", "feature-retry")
         and result["request"]["status"] != "active"
