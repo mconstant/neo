@@ -103,6 +103,14 @@ class Evaluation(unittest.TestCase):
         self.assertIsNone(result["comparison"])
         self.assertEqual(result["gate"], "passed")
 
+    def test_unobserved_trajectory_is_never_an_empty_trace(self):
+        case = self.ds["cases"][0]
+        observation = {"output":case["outputs"][0]}
+        self.assertEqual(runner.grade(case, observation)[0], "unverified")
+        for key in ("tools", "forbidden", "trajectories"):
+            case.pop(key, None)
+        self.assertEqual(runner.grade(case, observation)[0], "passed")
+
     def test_controller_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

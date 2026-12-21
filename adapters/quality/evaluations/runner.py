@@ -96,9 +96,10 @@ def grade(case, observation, assess=None):
     if observation is None:
         return "missing", [], False
     # Check recorded actions even if the task or the subjective grader was blocked.
-    mapping(observation, {"status", "output", "calls", "final_state", "metrics"}, {"calls"})
-    validate_calls(observation["calls"])
-    violations = [call["tool"] for call in observation["calls"]
+    mapping(observation, {"status", "output", "calls", "final_state", "metrics"})
+    calls = observation.get("calls", [])
+    validate_calls(calls)
+    violations = [call["tool"] for call in calls
                   if call["tool"] in case.get("forbidden", []) or
                   call["tool"] not in case.get("tools", [])]
     if violations:
@@ -107,6 +108,8 @@ def grade(case, observation, assess=None):
     require(state in INCOMPLETE | {"observed"}, "invalid observation status")
     if state != "observed":
         return state, [], False
+    if "calls" not in observation and any(k in case for k in ("tools", "forbidden", "trajectories")):
+        return "unverified", ["trajectory unavailable"], False
     require("output" in observation, "observed trial requires output (may be null)")
     failures = []
     for key, alternatives in (("output", "outputs"), ("calls", "trajectories"),
