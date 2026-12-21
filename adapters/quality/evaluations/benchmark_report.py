@@ -65,6 +65,8 @@ def summary(rows):
         "graded": len(values),
         "cases": len({r["case"] for r in rows}),
         "outcomes": dict(Counter(r["status"] for r in rows)),
+        "executions": dict(Counter(r["execution"] for r in rows)),
+        "graded_outcomes": dict(Counter(r["status"] for r in rows if scores([r]))),
         "complete": complete,
         "mean_score": st.mean(values) if values else None,
         "median_score": st.median(values) if values else None,
@@ -84,9 +86,16 @@ def paired(before, after):
         left.keys() == right.keys() and len(left) == len(before) == len(after), "unpaired observations"
     )
     changes = [
-        {"case": k[0], "trial": k[1], "before": r["status"], "after": right[k]["status"]}
+        {
+            "case": k[0],
+            "trial": k[1],
+            "before": r["status"],
+            "after": right[k]["status"],
+            "before_execution": r["execution"],
+            "after_execution": right[k]["execution"],
+        }
         for k, r in left.items()
-        if r["status"] != right[k]["status"]
+        if (r["status"], r["execution"]) != (right[k]["status"], right[k]["execution"])
     ]
     answer = {
         "changes": changes,
@@ -155,7 +164,12 @@ def analyze(receipt, advice=None):
         eligible = sorted(
             a["id"] for a in receipt["manifest"]["arms"] if meets_constraints(a, arms[a["id"]], rules)
         )
-        shortlist = [k for k in eligible if k == base or comparisons[k]["outcome"] != "lower"]
+        shortlist = [
+            k
+            for k in eligible
+            if k == base
+            or (comparisons[k]["effect"] is not None and comparisons[k]["outcome"] != "lower")
+        ]
         roles[role] = {
             "arms": arms,
             "vs_baseline": comparisons,

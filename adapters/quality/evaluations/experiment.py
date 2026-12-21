@@ -3,6 +3,7 @@
 import copy
 import datetime as dt
 import random
+import time
 
 from . import runner
 
@@ -105,18 +106,12 @@ def validate(manifest, suites):
     runner.require(
         len({a["location"] == "mock" for a in arms}) == 1, "separate simulated and inference experiments"
     )
-    varied = {k for k in DIMENSIONS if len({runner.canonical(a[k]) for a in arms}) > 1}
+    varied = {k for k in DIMENSIONS | {"profile"} if len({runner.canonical(a[k]) for a in arms}) > 1}
     runner.require(
         varied
         and varied == set(manifest["vary"])
         and (len(varied) == 1) == (manifest["design"] == "single-factor"),
         "undeclared or confounded factors",
-    )
-    runner.require(
-        len({a["profile"] for a in arms}) == 1
-        or bool(varied & {"provider", "model", "location"})
-        or manifest["mode"] == "native",
-        "profile change confounds controlled design",
     )
     runner.require(
         isinstance(manifest["limitations"], list)
@@ -199,6 +194,8 @@ def execute(manifest, suites, observe, guard, now=utc):
     blocks = [(name, i) for name in sorted(cases) for i in range(1, manifest["repetitions"] + 1)]
     rng.shuffle(blocks)
     started = now()
+    budget = manifest["budget"]
+    deadline = time.monotonic() + budget["seconds"]
     rows = []
     for name, repetition in blocks:
         role, case = cases[name]
@@ -210,7 +207,23 @@ def execute(manifest, suites, observe, guard, now=utc):
             input_digest = runner.digest(data)
             toolset = list(data["tool_schemas"])
             at = now()
-            result = observe(arm, name, repetition, data)
+            trial_start = time.monotonic()
+            if (
+                trial_start >= deadline
+                or len(runner.canonical(data).encode()) > budget["max_input_bytes"]
+            ):
+                result = {"execution": "blocked", "reason": "time or input budget exceeded"}
+            else:
+                result = observe(arm, name, repetition, data)
+                finish = time.monotonic()
+                tokens = result.get("measurements", {}).get("output_tokens")
+                steps = 2 if arm["architecture"] == "plan-then-answer" else 1
+                if (
+                    finish > deadline
+                    or finish - trial_start > budget["trial_seconds"]
+                    or (tokens is not None and tokens > steps * budget["max_output_tokens"])
+                ):
+                    result = {"execution": "blocked", "reason": "time or output budget exceeded"}
             state = result["execution"]
             runner.require(
                 state in {"observed", "unavailable", "unsupported", "blocked", "failed", "missing"},
