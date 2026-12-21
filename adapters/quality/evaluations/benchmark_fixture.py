@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from evaluations import benchmark_job as bench, benchmark_report, experiment, job, runner
+from evaluations import benchmark_job as bench, benchmark_report, benchmark_view, experiment, job, runner
 
 
 def replay(repo, project, suite, policy, revision="HEAD"):
@@ -54,13 +54,16 @@ def replay(repo, project, suite, policy, revision="HEAD"):
     )
     result["analysis"] = benchmark_report.analyze(result, registration.get("advice"))
     complete = all(v["complete"] for g in result["analysis"].values() for v in g["arms"].values())
-    return {
-        **binding,
-        "run_id": runner.digest(binding),
-        "status": "measured" if complete else "incomplete",
-        "source": "offline-ci-capture-replay",
-        **result,
-    }
+    return benchmark_view.seal(
+        {
+            **binding,
+            "blind_export": registration.get("blind_export", "disabled"),
+            "run_id": runner.digest(binding),
+            "status": "measured" if complete else "incomplete",
+            "source": "offline-ci-capture-replay",
+            **result,
+        }
+    )
 
 
 if __name__ == "__main__":

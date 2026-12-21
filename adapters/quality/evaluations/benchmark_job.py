@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from . import benchmark_report as stats
-from . import experiment, job, runner
+from . import benchmark_view, experiment, job, runner
 
 HERE = Path(__file__).resolve().parent
 LIVE = {
@@ -383,5 +383,8 @@ def command(ctrl, action, project, request, suite, delivery, live=False):
             receipt.update(result, analysis=analysis, status="measured" if complete else "incomplete")
         except (ValueError, OSError, KeyError, TypeError, RuntimeError) as exc:
             receipt.update(status="blocked", reason=str(exc)[:192])
+        receipt = benchmark_view.seal(
+            {**receipt, "blind_export": registration.get("blind_export", "disabled")}
+        )
         ctrl.save(path, receipt)
         return receipt

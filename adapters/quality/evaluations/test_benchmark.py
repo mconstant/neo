@@ -41,16 +41,19 @@ class Comparative(unittest.TestCase):
             return bench.mock_response(self.mock, arm, name, i)
 
         result = experiment.execute(self.m, self.ds, observe, lambda: None, lambda: "fixed")
-        return {
-            **result,
-            "project": "demo",
-            "candidate_sha": "a" * 40,
-            "live": False,
-            "status": "measured",
-            "adapter_digest": "b" * 64,
-            "run_id": "unit",
-            "analysis": stats.analyze(result),
-        }
+        return view.seal(
+            {
+                **result,
+                "blind_export": "owner-local",
+                "project": "demo",
+                "candidate_sha": "a" * 40,
+                "live": False,
+                "status": "measured",
+                "adapter_digest": "b" * 64,
+                "run_id": "unit",
+                "analysis": stats.analyze(result),
+            }
+        )
 
     def test_paired_replay_and_stimuli(self):
         first = self.replay()
@@ -101,6 +104,9 @@ class Comparative(unittest.TestCase):
         self.assertEqual(paired["roles"]["dispatcher"]["effect"], -0.25)
         new = copy.deepcopy(receipt)
         new["manifest"]["mode"] = "native"
+        new["manifest_digest"] = runner.digest(new["manifest"])
+        del new["receipt_digest"]
+        new = view.seal(new)
         with self.assertRaisesRegex(ValueError, "incompatible historical"):
             view.history(receipt, new, "reference", "challenger")
         limited = stats.analyze(receipt, {"dispatcher": {"min_cases": 5}})
@@ -336,6 +342,7 @@ class Comparative(unittest.TestCase):
         )
         policy["principals"]["owner"].append("benchmark-live")
         policy["features"]["eval_run"] = True
+        self.m.update(design="multifactor", vary=["model", "profile"])
         self.m["repetitions"] = 2
         self.m["datasets"]["dispatcher"]["roles"] = {"route-ambiguous": "dispatcher"}
         self.registration.update(
