@@ -176,7 +176,7 @@ class Comparative(unittest.TestCase):
             self.assertEqual(provider.request(**args)["execution"], "unavailable")
             conn.assert_not_called()
         with (
-            patch.dict("os.environ", {"OPENAI_API_KEY": "synthetic"}),
+            patch.dict("os.environ", {"OPENAI_API_KEY": self.suite}),
             patch.object(provider.http.client, "HTTPSConnection") as conn,
         ):
             resp = conn.return_value.getresponse.return_value
@@ -190,6 +190,14 @@ class Comparative(unittest.TestCase):
             )
             self.assertEqual(conn.call_args.args, ("api.openai.com",))
             self.assertNotIn("tools", json.loads(conn.return_value.request.call_args.args[2]))
+            for invalid in (
+                b"null",
+                b"[]",
+                b'{"usage":null}',
+                b'{"choices":[{"message":{"content":"x"}}],"usage":{"completion_tokens":-1}}',
+            ):
+                resp.read.return_value = invalid
+                self.assertEqual(provider.request(**args)["execution"], "failed")
             for code, status in (
                 (401, "blocked"),
                 (404, "unavailable"),
@@ -232,7 +240,9 @@ class Comparative(unittest.TestCase):
             writer_limit=1,
             limits={"attempts": 2, "codex_seconds": 30, "max_dependencies": 1},
             branch="main",
-            principals={"owner": ["start", "stop", "resume", "status", "eval_run"]},
+            principals={
+                "owner": ["start", "stop", "resume", "status", "eval_run", "benchmark-evidence"]
+            },
             features={"eval_run": False},
             required_gates=[],
             settings={"benchmarks": {self.suite: self.registration}},
@@ -266,6 +276,16 @@ class Comparative(unittest.TestCase):
             (receipt["status"], receipt["candidate_sha"], receipt["baseline_sha"]),
             ("measured", sha, sha),
         )
+        with self.assertRaises(Blocked):
+            ctrl.evaluation(
+                "bench-blind",
+                "demo",
+                "paired",
+                self.suite,
+                delivery="delivery-1",
+                left="reference",
+                right="challenger",
+            )
         self.assertEqual(receipt, run())
         self.assertEqual({**receipt, "currentness": "current"}, run("bench-report"))
         self.assertEqual(run("bench-history"), [{"delivery": "delivery-1", "status": "measured"}])
@@ -281,6 +301,89 @@ class Comparative(unittest.TestCase):
         ctrl.principal = "unprivileged"
         with self.assertRaises(Blocked):
             run()
+
+    def test_private_evidence_retrieval_and_annotations(self):
+        _, policy, path, ctrl, _ = self.controller_fixture()
+        policy["principals"]["owner"].append("benchmark-annotate")
+        policy["principals"]["observer"] = ["status"]
+        policy["features"]["eval_run"] = True
+        self.registration["blind_export"] = "owner-local"
+        path.write_text(json.dumps(policy))
+
+        def command(action):
+            return ctrl.evaluation(
+                action,
+                "demo",
+                "paired",
+                self.suite,
+                delivery="annotated",
+                left="reference",
+                right="challenger",
+            )
+
+        receipt = command("bench-run")
+        packets = command("bench-blind")
+        self.assertEqual(packets, command("bench-blind"))
+        for key in ("key", "packet"):
+            output = Path(packets[key])
+            self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(len(json.loads(output.read_bytes())), 32)
+        ctrl.principal = "observer"
+        with self.assertRaises(Blocked):
+            command("bench-report")
+        ctrl.principal = "owner"
+        ctrl.switch("demo", "eval_run", True)
+        self.assertEqual(command("bench-report")["currentness"], "stale")
+        ctrl.switch("demo", "eval_run", False)
+        retained = ctrl.state / "benchmarks/demo/paired" / self.suite / "annotated.json"
+        del receipt["receipt_digest"]
+        receipt["rows"][0]["status"] = "unverified"
+        retained.write_text(json.dumps(view.seal(receipt)))
+        for action in ("bench-report", "bench-run", "bench-blind"):
+            with self.assertRaisesRegex(ValueError, "differs from ledger"):
+                command(action)
+
+    def test_partial_provider_usage(self):
+        arm = {**self.m["arms"][0], "architecture": "plan-then-answer"}
+        data = {"system": "synthetic"}
+        from unittest.mock import Mock
+
+        ctrl = Mock()
+        answers = iter(
+            [
+                {
+                    "execution": "observed",
+                    "resolved_model": "synthetic",
+                    "text": "brief",
+                    "measurements": {"input_tokens": 10, "output_tokens": 20},
+                },
+                {"execution": "failed", "reason": "unavailable"},
+            ]
+        )
+
+        def reply(*args, **kwargs):
+            args[6].write(json.dumps(next(answers)).encode())
+
+        ctrl.supervise.side_effect = reply
+        log = []
+        result = bench.run_live(
+            ctrl,
+            "demo",
+            "job",
+            arm,
+            data,
+            {"adapter": "loopback-chat", "estimated_usd_per_million": {"input": 1, "output": 1}},
+            self.m["budget"],
+            lambda: 2,
+            lambda: None,
+            None,
+            log.append,
+        )
+        self.assertEqual(result["execution"], "failed")
+        self.assertEqual(result["known_estimated_usd"], 30 / 1e6)
+        self.assertEqual(result["billing"], "unknown")
+        self.assertNotIn("estimated_usd", result["measurements"])
+        self.assertEqual([r["execution"] for r in log], ["submitted", "observed", "submitted", "failed"])
 
     def test_supervised_loopback_with_disposable_policy(self):
         from http.server import BaseHTTPRequestHandler, HTTPServer

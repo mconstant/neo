@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 import sys
 import tempfile
 import time
@@ -107,7 +108,19 @@ def mock_response(mock, arm, name, trial):
     }
 
 
-def run_live(ctrl, project, request, arm, data, grant, budget, seconds_left, guard, lock):
+def run_live(
+    ctrl,
+    project,
+    request,
+    arm,
+    data,
+    grant,
+    budget,
+    seconds_left,
+    guard,
+    lock,
+    record_request=lambda row: None,
+):
     messages = [
         {
             "role": "system",
@@ -120,16 +133,41 @@ def run_live(ctrl, project, request, arm, data, grant, budget, seconds_left, gua
     metrics = {"retries": 0}
     start = time.monotonic()
     models = []
+    requests = []
+
+    def finish(result):
+        rates = grant.get("estimated_usd_per_million")
+        known = 0.0
+        priced = 0
+        for row in requests:
+            usage = row["measurements"]
+            if rates and all(usage.get(k) is not None for k in ("input_tokens", "output_tokens")):
+                known += (
+                    rates["input"] * usage["input_tokens"] + rates["output"] * usage["output_tokens"]
+                ) / 1e6
+                priced += 1
+        metrics["completion_ms"] = round((time.monotonic() - start) * 1000, 3)
+        metrics["tool_calls"] = 0
+        if priced and priced == len(requests):
+            metrics["estimated_usd"] = known
+        return {
+            **result,
+            "measurements": metrics,
+            "requests": requests,
+            "known_estimated_usd": known if priced else None,
+            "billing": "api-estimate" if priced and priced == len(requests) else "unknown",
+        }
+
     for step in range(steps):
         prompt = list(messages)
         if steps == 2 and step == 0:
             prompt.append({"role": "user", "content": "Draft a short plan for an independent solver."})
         if len(runner.canonical(prompt).encode()) > budget["max_input_bytes"]:
-            return {"execution": "blocked", "reason": "input exceeds approved request limit"}
+            return finish({"execution": "blocked", "reason": "input exceeds approved request limit"})
         guard()
         timeout = min(budget["trial_seconds"] - (time.monotonic() - start), seconds_left())
         if timeout <= 0:
-            return {"execution": "blocked", "reason": "trial deadline reached"}
+            return finish({"execution": "blocked", "reason": "trial deadline reached"})
         payload = dict(
             adapter=grant["adapter"],
             model=arm["model"],
@@ -147,6 +185,7 @@ def run_live(ctrl, project, request, arm, data, grant, budget, seconds_left, gua
         ):
             inp.write(runner.canonical(payload).encode())
             inp.seek(0)
+            record_request({"step": step + 1, "execution": "submitted", "usage": "unknown"})
             ctrl.supervise(
                 project,
                 request,
@@ -161,14 +200,22 @@ def run_live(ctrl, project, request, arm, data, grant, budget, seconds_left, gua
             )
             out.seek(0)
             answer = json.load(out)
-        if answer["execution"] != "observed":
-            return answer
-        models.append(answer["resolved_model"])
-        for key, v in answer["measurements"].items():
+        requests.append(
+            {
+                "execution": answer["execution"],
+                "measurements": answer.get("measurements", {}),
+                "resolved_model": answer.get("resolved_model", "unknown"),
+            }
+        )
+        record_request({"step": step + 1, **requests[-1]})
+        for key, v in answer.get("measurements", {}).items():
             if v is None or metrics.get(key, 0) is None:
                 metrics[key] = None
             else:
                 metrics[key] = metrics.get(key, 0) + v
+        if answer["execution"] != "observed":
+            return finish(answer)
+        models.append(answer["resolved_model"])
         if step + 1 < steps:
             messages.append(
                 {"role": "user", "content": "Proposed plan from a separate session: " + answer["text"]}
@@ -180,26 +227,95 @@ def run_live(ctrl, project, request, arm, data, grant, budget, seconds_left, gua
         runner.mapping(output, {"output", "calls"}, {"output"})
         observation.update(output)
     except (ValueError, TypeError):
-        return {"execution": "failed", "reason": "invalid structured response", "measurements": metrics}
-    # Model proposals may be inspected. External final state needs a separate observer.
-    metrics["tool_calls"] = 0
-    rates = grant.get("estimated_usd_per_million")
-    if rates and all(metrics.get(k) is not None for k in ("input_tokens", "output_tokens")):
-        metrics["estimated_usd"] = (
-            rates["input"] * metrics["input_tokens"] + rates["output"] * metrics["output_tokens"]
-        ) / 1e6
+        return finish({"execution": "failed", "reason": "invalid structured response"})
+    return finish(
+        {
+            "execution": "observed",
+            "observation": observation,
+            "resolved_model": models[-1] if len(set(models)) == 1 else "unknown",
+            "model_version": answer["model_version"],
+            "provider_fingerprint": answer["provider_fingerprint"],
+        }
+    )
+
+
+def retained_receipt(db, path, project, request, suite, delivery):
+    data = json.loads(path.read_bytes())
+    runner.require(
+        all(
+            data.get(k) == v
+            for k, v in (
+                ("project", project),
+                ("job", request),
+                ("experiment", suite),
+                ("delivery", delivery),
+            )
+        ),
+        "archived receipt binding differs",
+    )
+    bound = db.execute(
+        "select 1 from event where project=? and id=? and kind=? and detail=?",
+        (project, request, "benchmark", data["run_id"]),
+    ).fetchone()
+    runner.require(bound, "unknown delivery reservation")
+    if data.get("status") == "pending":
+        runner.require("rows" not in data and "analysis" not in data, "invalid pending receipt")
+        return {
+            k: data[k]
+            for k in (
+                "status",
+                "run_id",
+                "project",
+                "job",
+                "experiment",
+                "delivery",
+                "candidate_sha",
+                "baseline_sha",
+                "principal",
+                "policy_digest",
+                "adapter_digest",
+            )
+        }
+    digest = data["receipt_digest"]
+    runner.require(
+        digest == runner.digest({k: v for k, v in data.items() if k != "receipt_digest"})
+        and db.execute(
+            "select 1 from event where project=? and id=? and kind=? and detail=?",
+            (project, request, "benchmark-receipt", digest),
+        ).fetchone(),
+        "retained receipt differs from ledger",
+    )
+    if data["status"] in {"measured", "incomplete"}:
+        benchmark_view.verify(data)
+    return data
+
+
+def private_packets(store, delivery, receipt, left, right):
+    runner.require(runner.identifier(left) and runner.identifier(right), "select two arm IDs")
+    packet, key = benchmark_view.blind(receipt, left, right, None)
+    directory = store / "annotations"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    destination = directory / runner.digest([receipt["run_id"], left, right])
+    if not destination.exists():
+        with tempfile.TemporaryDirectory(dir=directory) as scratch:
+            outputs = Path(scratch) / "pair"
+            outputs.mkdir(mode=0o700)
+            for name, data in (("packet", packet), ("key", key)):
+                with os.fdopen(
+                    os.open(outputs / (name + ".json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w"
+                ) as f:
+                    json.dump(data, f)
+            outputs.rename(destination)
     return {
-        "execution": "observed",
-        "observation": observation,
-        "resolved_model": models[-1] if len(set(models)) == 1 else "unknown",
-        "model_version": answer["model_version"],
-        "provider_fingerprint": answer["provider_fingerprint"],
-        "measurements": metrics,
-        "billing": "api-estimate" if rates else "unknown",
+        "status": "prepared",
+        "delivery": delivery,
+        "packet": str(destination / "packet.json"),
+        "key": str(destination / "key.json"),
+        "routing_changes": [],
     }
 
 
-def command(ctrl, action, project, request, suite, delivery, live=False):
+def command(ctrl, action, project, request, suite, delivery, live=False, left=None, right=None):
     read_only = action in {"bench-history", "bench-report"}
     permission = "status" if read_only else "eval_run"
     ctrl.policy(project, permission)
@@ -216,11 +332,18 @@ def command(ctrl, action, project, request, suite, delivery, live=False):
         policy, _, _ = ctrl.policy(project, permission)
         row = db.execute("select * from job where project=? and id=?", (project, request)).fetchone()
         if read_only:
-            archived = json.loads(path.read_bytes())
+            ctrl.policy(project, "benchmark-evidence")
+            archived = retained_receipt(db, path, project, request, suite, delivery)
+            runner.require(
+                archived["principal"] == ctrl.principal, "private receipt belongs to another operator"
+            )
             same = (
                 row
                 and ctrl.source_revision(project, row, git_env=job.offline_git())
                 == archived["candidate_sha"]
+                and row["base"] == archived["baseline_sha"]
+                and ctrl.job_effective(db, project, request, permission)["features"].get("eval_run")
+                == "enabled"
                 and runner.digest(policy) == archived["policy_digest"]
                 and source_id() == archived["adapter_digest"]
             )
@@ -229,6 +352,23 @@ def command(ctrl, action, project, request, suite, delivery, live=False):
         flags = ctrl.job_effective(db, project, request, permission)["features"]
         if flags.get("eval_run") != "enabled":
             return {"status": flags.get("eval_run", "disabled"), "routing_changes": []}
+        if action == "bench-blind":
+            ctrl.policy(project, "benchmark-annotate")
+            registration = policy["settings"].get("benchmarks", {}).get(suite, {})
+            runner.require(
+                registration.get("blind_export") == "owner-local", "blind export not enrolled"
+            )
+            retained = retained_receipt(db, path, project, request, suite, delivery)
+            runner.require(
+                retained["principal"] == ctrl.principal, "private receipt belongs to another operator"
+            )
+            runner.require(
+                retained.get("package_digest") == registration["package_digest"]
+                and retained.get("policy_digest") == runner.digest(policy)
+                and retained.get("adapter_digest") == source_id(),
+                "annotation enrollment changed",
+            )
+            return private_packets(store, delivery, retained, left, right)
         if live:
             ctrl.policy(project, "benchmark-live")
         registration = policy["settings"].get("benchmarks", {}).get(suite)
@@ -317,7 +457,7 @@ def command(ctrl, action, project, request, suite, delivery, live=False):
         }
         key = runner.digest(binding)
         if path.exists():
-            previous = json.loads(path.read_bytes())
+            previous = retained_receipt(db, path, project, request, suite, delivery)
             runner.require(previous["run_id"] == key, "delivery already bound to different inputs")
             return previous
         end = time.monotonic() + budget["seconds"]
@@ -331,7 +471,14 @@ def command(ctrl, action, project, request, suite, delivery, live=False):
                 "experiment stopped or policy changed",
             )
 
+        request_log = {}
+
         def observe(arm, name, trial, data):
+            def record_request(measurement):
+                index = runner.canonical([arm["id"], name, trial, measurement["step"]])
+                request_log[index] = measurement
+                ctrl.save(path, {**receipt, "request_log": request_log})
+
             state, reason = eligibility(arm, policy, ctrl.principal, registration, live)
             if state != "observed":
                 return {"execution": state, "reason": reason}
@@ -348,6 +495,7 @@ def command(ctrl, action, project, request, suite, delivery, live=False):
                 lambda: end - time.monotonic(),
                 guard,
                 lock,
+                record_request,
             )
 
         receipt = {
@@ -382,9 +530,13 @@ def command(ctrl, action, project, request, suite, delivery, live=False):
             complete = all(a["complete"] for group in analysis.values() for a in group["arms"].values())
             receipt.update(result, analysis=analysis, status="measured" if complete else "incomplete")
         except (ValueError, OSError, KeyError, TypeError, RuntimeError) as exc:
-            receipt.update(status="blocked", reason=str(exc)[:192])
+            receipt.update(status="blocked", reason=str(exc)[:192], request_log=request_log)
         receipt = benchmark_view.seal(
             {**receipt, "blind_export": registration.get("blind_export", "disabled")}
+        )
+        db.execute(
+            "insert into event(project,id,kind,detail) values(?,?,?,?)",
+            (project, request, "benchmark-receipt", receipt["receipt_digest"]),
         )
         ctrl.save(path, receipt)
         return receipt

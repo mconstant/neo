@@ -70,7 +70,13 @@ def request(adapter, model, reasoning, sampling, messages, limit, seconds, port=
         if len(data) > 262144:
             return {"execution": "failed", "reason": "oversized provider response"}
         reply = json.loads(data)
+        if not isinstance(reply, dict) or not isinstance(reply.get("usage", {}), dict):
+            raise ValueError("invalid provider envelope")
         usage = reply.get("usage", {})
+        for identity in ("model", "system_fingerprint"):
+            value = reply.get(identity)
+            if value is not None and (not isinstance(value, str) or not 1 <= len(value) <= 256):
+                raise ValueError("invalid provider identity")
         if adapter == "anthropic-messages":
             output = "".join(block["text"] for block in reply["content"] if block["type"] == "text")
             input_count, output_count = usage.get("input_tokens"), usage.get("output_tokens")
@@ -84,6 +90,12 @@ def request(adapter, model, reasoning, sampling, messages, limit, seconds, port=
             "latency_ms": round((time.monotonic() - start) * 1000, 3),
             "retries": 0,
         }
+        if not isinstance(output, str) or any(
+            v is not None and (type(v) is not int or v < 0 or v > 2**40)
+            for k, v in metrics.items()
+            if k.endswith("_tokens")
+        ):
+            raise ValueError("invalid usage or response")
         return {
             "execution": "observed",
             "text": output,
@@ -92,8 +104,20 @@ def request(adapter, model, reasoning, sampling, messages, limit, seconds, port=
             "model_version": "unknown",
             "provider_fingerprint": reply.get("system_fingerprint") or "unknown",
         }
-    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, IndexError):
-        return {"execution": "failed", "reason": "provider transport or response invalid"}
+    except (
+        OSError,
+        http.client.HTTPException,
+        ValueError,
+        KeyError,
+        AttributeError,
+        TypeError,
+        IndexError,
+    ):
+        return {
+            "execution": "failed",
+            "reason": "provider transport or response invalid",
+            "measurements": {"latency_ms": round((time.monotonic() - start) * 1000, 3)},
+        }
     finally:
         connection.close()
 

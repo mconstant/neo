@@ -918,7 +918,7 @@ def main():
             "feature-attest",
             "feature-recover",
             "quality",
-            "bench-run", "bench-history", "bench-report",
+            "bench-run", "bench-history", "bench-report", "bench-blind",
             "eval-run",
             "eval-status",
             "eval-gate",
@@ -936,6 +936,8 @@ def main():
     args.add_argument("id", nargs="?", default="*")
     args.add_argument("text", nargs="?", default="")
     args.add_argument("--depends", action="append", default=[])
+    args.add_argument("--left")
+    args.add_argument("--right")
     args.add_argument("--delivery")
     args.add_argument("--live", action="store_true")
     a = args.parse_args()
@@ -963,7 +965,7 @@ def main():
     elif a.action == "feature-attest":
         result = selection.attest(c, a.project, a.id, a.text)
     elif a.action.startswith("bench-"):
-        result = c.evaluation(a.action, a.project, a.id, a.text, delivery=a.delivery, live=a.live)
+        result = c.evaluation(a.action, a.project, a.id, a.text, delivery=a.delivery, live=a.live, left=a.left, right=a.right)
     elif a.action in {"eval-run", "eval-status", "eval-gate"}:
         result = c.evaluation(a.action, a.project, a.id, a.text)
     elif a.action == "quality":
