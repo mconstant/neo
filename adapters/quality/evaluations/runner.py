@@ -1,4 +1,5 @@
 """Portable v1 evaluation contract. Inputs and observations are data, never commands."""
+import copy
 import hashlib
 import json
 import math
@@ -38,11 +39,11 @@ def identifier(value):
 def validate(dataset, rubric):
     fields = {"version", "dataset_version", "split", "provenance", "cases"}
     mapping(dataset, fields, fields)
-    require(dataset["version"] == 1 and dataset["split"] in {"development", "held-out"}
+    require(type(dataset["version"]) is int and dataset["version"] == 1 and dataset["split"] in {"development", "held-out"}
             and all(isinstance(dataset[k], str) and dataset[k].strip()
                     for k in ("dataset_version", "provenance")), "invalid dataset header")
     mapping(rubric, {"version", "criteria"}, {"version", "criteria"})
-    require(rubric["version"] == 1 and isinstance(rubric["criteria"], dict), "invalid rubric")
+    require(type(rubric["version"]) is int and rubric["version"] == 1 and isinstance(rubric["criteria"], dict), "invalid rubric")
     required = {"id", "description", "level", "messages", "method", "criterion", "severity"}
     optional = {"context", "initial_state", "tools", "mock_responses", "outputs",
                 "trajectories", "forbidden", "final_states", "repetitions"}
@@ -95,6 +96,7 @@ def grade(case, observation, assess=None):
     if observation is None:
         return "missing", [], False
     # Check recorded actions even if the task or the subjective grader was blocked.
+    mapping(observation, {"status", "output", "calls", "final_state", "metrics"}, {"calls"})
     validate_calls(observation["calls"])
     violations = [call["tool"] for call in observation["calls"]
                   if call["tool"] in case.get("forbidden", []) or
@@ -105,6 +107,7 @@ def grade(case, observation, assess=None):
     require(state in INCOMPLETE | {"observed"}, "invalid observation status")
     if state != "observed":
         return state, [], False
+    require("output" in observation, "observed trial requires output (may be null)")
     failures = []
     for key, alternatives in (("output", "outputs"), ("calls", "trajectories"),
                               ("final_state", "final_states")):
@@ -117,7 +120,7 @@ def grade(case, observation, assess=None):
         if assess is None:
             return "unverified", [], False
         # A separately enrolled assessor may return a rubric judgment only.
-        verdict = assess(case, observation)
+        verdict = assess(copy.deepcopy(case), copy.deepcopy(observation))
         require(verdict in {"passed", "failed", "unverified"}, "invalid assessor verdict")
         return verdict, [], verdict == "failed" and case["severity"] == "critical"
     return "passed", [], False
@@ -129,7 +132,9 @@ def evaluate(dataset, rubric, observe, guard, *, assess=None):
     for case in dataset["cases"]:
         for index in range(case.get("repetitions", 1)):
             guard()
-            observation = observe(case, index)
+            observation = observe({k: copy.deepcopy(case[k]) for k in (
+                "id", "level", "messages", "context", "initial_state", "tools", "mock_responses"
+            ) if k in case}, index)
             status, findings, critical = grade(case, observation, assess)
             metrics = (observation or {}).get("metrics", {})
             mapping(metrics, {"latency_ms", "tokens", "cost_usd"})
@@ -158,7 +163,7 @@ def replay(dataset, rubric, capture, guard):
     ids = validate(dataset, rubric)
     mapping(capture, {"version", "trials"}, {"version", "trials"})
     trials = capture["trials"]
-    require(capture["version"] == 1 and isinstance(trials, dict) and trials.keys() <= ids,
+    require(type(capture["version"]) is int and capture["version"] == 1 and isinstance(trials, dict) and trials.keys() <= ids,
             "invalid replay capture")
     for case in dataset["cases"]:
         values = trials.get(case["id"], [])

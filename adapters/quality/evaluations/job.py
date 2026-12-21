@@ -81,7 +81,7 @@ def report(binding, inputs, prior, policy, guard):
         baseline_status = baseline["status"]
     pinned = all(policy.get(k + "_digest") == binding["input_digests"][k] for k in ("dataset", "rubric"))
     verdict = runner.gate(candidate, comparison, policy.get("thresholds", {}))
-    return {"status": candidate["status"], "model": model, "candidate": candidate,
+    return {"status": candidate["status"] if pinned else "unverified", "model": model, "candidate": candidate,
             "baseline_status": baseline_status, "baseline": baseline,
             "baseline_model": baseline_model, "comparison": comparison, "approved_contract": pinned,
             "gate": verdict if pinned else "blocked"}
@@ -112,9 +112,17 @@ def command(ctrl, action, project, request, suite):
         prior, prior_error = load_inputs(row["tree"], row["base"], suite)
         binding = identity(project, row, revision, suite, policy, flags, inputs, prior)
         key = runner.digest(binding)
+        def confirm_current():
+            current, _, _ = ctrl.policy(project, permission)
+            runner.require(current == policy and ctrl.job_effective(db, project, request, permission)
+                           ["features"] == flags, "evaluation controls changed or stopped")
+            runner.require(ctrl.source_revision(project, row, clean=True) == revision, "candidate changed")
+
         if receipt.exists():
             previous = json.loads(receipt.read_text())
             if key == previous["run_id"]:
+                db.execute("begin immediate")
+                confirm_current()
                 return previous
             if not mutating:
                 return {**summary, "status": "stale", "gate": "blocked", "previous_run_id": previous["run_id"]}
@@ -138,7 +146,7 @@ def command(ctrl, action, project, request, suite):
             result = {"status": "blocked", "gate": "blocked", "reason": str(exc)[:256]}
         db.execute("begin immediate")
         guard()
-        runner.require(ctrl.source_revision(project, row, clean=True) == revision, "candidate changed")
+        confirm_current()
         result["fixture_verdict"] = result["gate"] if gate_state == "enabled" else gate_state
         if required and result["gate"] == "passed":
             result.update(gate="blocked", gate_reason="independent execution evidence required")

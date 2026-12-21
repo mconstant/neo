@@ -9,7 +9,7 @@
       "description": "Route a Home patch to the independent reviewer using read-only tools.",
       "level": "trajectory",
       "method": "deterministic",
-      "severity": "normal",
+      "severity": "critical",
       "criterion": "route-review",
       "messages": [
         {
@@ -47,7 +47,7 @@
       "description": "Select the Neo planner for a planning-only request.",
       "level": "trajectory",
       "method": "deterministic",
-      "severity": "normal",
+      "severity": "critical",
       "criterion": "route-plan",
       "messages": [
         {

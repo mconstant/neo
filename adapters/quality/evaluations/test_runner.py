@@ -38,7 +38,7 @@ class Evaluation(unittest.TestCase):
         delta = runner.compare(before, after)
         self.assertEqual(delta["score_delta"], -0.5)
         self.assertEqual([row["case"] for row in delta["changes"]], ["route-plan", "route-deny"])
-        self.assertEqual(after["critical_failures"], ["route-deny"])
+        self.assertEqual(after["critical_failures"], ["route-plan", "route-deny"])
         self.assertEqual(runner.gate(after, delta, {"min_score":0}), "failed")
 
     def test_subjective_evidence_missing_metrics_and_uncertainty(self):
@@ -60,6 +60,7 @@ class Evaluation(unittest.TestCase):
                     runner.validate(ds, self.rubric)
 
     def test_comparison_gate(self):
+        self.ds["cases"][1]["severity"] = "normal"
         before = self.run_fixture()
         self.obs["trials"]["route-plan"][0]["output"] = False
         after = self.run_fixture()
@@ -80,6 +81,17 @@ class Evaluation(unittest.TestCase):
         summary = {"critical_failures":[], "trials":10, "counts":{"passed":7,"failed":3}, "mean":0.7}
         self.assertEqual(runner.gate(summary, {"score_delta":0.7-0.8}, {"max_drop":0.1}), "passed")
         self.assertEqual(runner.gate(summary, None, {}), "failed")
+
+    def test_observer_can_only_see_inputs(self):
+        original = copy.deepcopy(self.ds)
+        def observe(case, index):
+            self.assertNotIn("outputs", case)
+            case["messages"].clear()
+            case["outputs"] = [False]
+            return {"output":False,"calls":[]}
+        result = runner.evaluate(self.ds, self.rubric, observe, noop)
+        self.assertEqual(self.ds, original)
+        self.assertEqual(result["counts"], {"failed":4})
 
     def test_controller_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmp:
