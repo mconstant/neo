@@ -222,6 +222,9 @@ class Evaluation(unittest.TestCase):
             self.assertEqual(command("eval-gate")["gate"], "blocked")
             ctrl.principal = "outsider"
             with self.assertRaises(Blocked):
+                job.command(ctrl, "eval-run", "demo", "unknown-job", "dispatcher")
+            self.assertFalse((ctrl.state / "demo.unknown-job.lock").exists())
+            with self.assertRaises(Blocked):
                 command("eval-run")
 
 
