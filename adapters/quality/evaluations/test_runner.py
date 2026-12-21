@@ -118,6 +118,33 @@ class Evaluation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             json.loads('{"trials":{"case":[],"case":[]}}', object_pairs_hook=job.unique_object)
 
+    def test_incomplete_trace_preserves_known_argument_violation(self):
+        observation = self.obs["trials"]["route-plan"][0]
+        observation["calls"][0]["arguments"]["project"] = "home"
+        observation["status"] = "skipped"
+        self.assertEqual(runner.grade(self.ds["cases"][1], observation),
+                         ("failed", ["forbidden trajectory or arguments"], True))
+
+    def test_promised_object_stays_offline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)/"origin"
+            source.mkdir()
+            git(source, "init", "-qb", "main")
+            git(source, "config", "uploadpack.allowFilter", "true")
+            path = source / "evaluations/test/dataset.json"
+            path.parent.mkdir(parents=True)
+            path.write_text("{}")
+            git(source, "add", ".")
+            git(source, "-c","user.name=Test","-c","user.email=test@example.invalid","commit","-qm","fixture")
+            replica = Path(tmp)/"partial"
+            git(Path(tmp), "clone", "-q", "--filter=blob:none", "--no-checkout", source.as_uri(), str(replica))
+            before = git(replica,"rev-list","--objects","--missing=print","HEAD")
+            self.assertIn("?",before)
+            inputs, error = job.load_inputs(replica, git(replica,"rev-parse","HEAD"), "test", job.git_budget)
+            self.assertEqual(inputs,{})
+            self.assertTrue(error)
+            self.assertEqual(before,git(replica,"rev-list","--objects","--missing=print","HEAD"))
+
     def test_controller_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

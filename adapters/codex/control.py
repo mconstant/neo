@@ -34,10 +34,10 @@ def slug(value):
     return value
 
 
-def git(repo, *args):
+def git(repo, *args, env=None):
     return subprocess.check_output(
         ["git", "-C", repo, *args],
-        text=True,
+        env=env, text=True,
         timeout=15,
     ).strip()
 
@@ -449,24 +449,27 @@ class Control:
                     time.sleep(0.05)
             yield lock.fileno()
 
-    def source_revision(self, project, job, clean=False):
+    def source_revision(self, project, job, clean=False, git_env=None):
         policy, _, _ = load_policy(self.config, project)
         repo = Path(self.repos[project]).resolve()
         tree = Path(job["tree"])
+        def inspect(repo, *args):
+            return git(repo, *args, env=git_env)
+
         if (
             job["origin"] != policy["repository"]
-            or git(repo, "remote", "get-url", "origin") != job["origin"]
-            or Path(git(tree, "rev-parse", "--show-toplevel")).resolve()
+            or inspect(repo, "remote", "get-url", "origin") != job["origin"]
+            or Path(inspect(tree, "rev-parse", "--show-toplevel")).resolve()
             != tree.resolve()
-            or git(tree, "rev-parse", "--path-format=absolute", "--git-common-dir")
-            != git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
-            or git(tree, "branch", "--show-current") != job["branch"]
+            or inspect(tree, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            != inspect(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            or inspect(tree, "branch", "--show-current") != job["branch"]
         ):
             raise Blocked("job worktree identity changed")
-        revision = git(tree, "rev-parse", "HEAD")
-        if git(tree, "merge-base", job["base"], revision) != job["base"]:
+        revision = inspect(tree, "rev-parse", "HEAD")
+        if inspect(tree, "merge-base", job["base"], revision) != job["base"]:
             raise Blocked("job revision diverged from its base")
-        if clean and git(tree, "status", "--porcelain"):
+        if clean and inspect(tree, "status", "--porcelain"):
             raise Blocked("review requires a clean, committed worktree")
         return revision
 

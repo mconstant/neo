@@ -1,6 +1,7 @@
 """Authenticated local fixture replay over immutable job revisions."""
 import hashlib
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -8,6 +9,11 @@ from pathlib import Path
 from . import runner
 
 FILES = ("dataset", "rubric", "configuration", "observations")
+
+
+def offline_git():
+    return {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "",
+            "GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0"}
 
 
 def git_budget():
@@ -28,14 +34,14 @@ def snapshot(tree, sha, suite, names, budget=git_budget):
     for name in names:
         path = f"evaluations/{suite}/{name}.json"
         entry = subprocess.check_output(["git", "--no-replace-objects", "-C", tree, "ls-tree",
-                                         "-l", sha, "--", path], timeout=budget()).decode()
+                                         "-l", sha, "--", path], timeout=budget(), env=offline_git()).decode()
         if not entry:
             continue
         mode, kind, oid, size = entry.split("\t")[0].split()
         runner.require(mode == "100644" and kind == "blob" and int(size) <= 262144,
                        "evaluation inputs must be regular files up to 256 KiB")
         data = subprocess.check_output(["git", "--no-replace-objects", "-C", tree,
-                                       "cat-file", "blob", oid], timeout=budget())
+                                       "cat-file", "blob", oid], timeout=budget(), env=offline_git())
         values[name] = json.loads(data, object_pairs_hook=unique_object)
     return values
 
@@ -138,7 +144,7 @@ def command(ctrl, action, project, request, suite):
             guard()
             return max(0.001, min(5, deadline - time.monotonic()))
 
-        revision = ctrl.source_revision(project, row, clean=True)
+        revision = ctrl.source_revision(project, row, clean=True, git_env=offline_git())
         inputs, input_error = load_inputs(row["tree"], revision, suite, budget)
         prior, prior_error = load_inputs(row["tree"], row["base"], suite, budget)
         binding = identity(project, row, revision, suite, policy, flags, inputs, prior)
@@ -146,7 +152,7 @@ def command(ctrl, action, project, request, suite):
 
         def confirm_current():
             guard()
-            runner.require(ctrl.source_revision(project, row, clean=True) == revision, "candidate changed")
+            runner.require(ctrl.source_revision(project, row, clean=True, git_env=offline_git()) == revision, "candidate changed")
 
         if receipt.exists():
             previous = json.loads(receipt.read_text())

@@ -71,10 +71,10 @@ def validate(dataset, rubric):
         require(trials <= 256, "suite exceeds trial budget")
         for field in ("outputs", "final_states", "trajectories"):
             if field in case:
-                require(isinstance(case[field], list) and case[field], "empty alternatives")
+                require(isinstance(case[field], list) and 1 <= len(case[field]) <= 64, "expected 1 to 64 alternatives")
         for field in ("tools", "forbidden"):
             names = case.get(field, [])
-            require(isinstance(names, list) and all(isinstance(n, str) and n for n in names)
+            require(isinstance(names, list) and len(names) <= 128 and all(isinstance(n, str) and n for n in names)
                     and len(set(names)) == len(names), "invalid tool names")
         for seq in case.get("trajectories", []):
             validate_calls(seq)
@@ -85,7 +85,7 @@ def validate(dataset, rubric):
 
 
 def validate_calls(calls):
-    require(isinstance(calls, list), "trajectory must be an array")
+    require(isinstance(calls, list) and len(calls) <= 128, "expected up to 128 ordered calls")
     for call in calls:
         mapping(call, {"tool", "arguments"}, {"tool", "arguments"})
         require(isinstance(call["tool"], str) and call["tool"]
@@ -99,13 +99,16 @@ def grade(case, observation, assess=None):
     mapping(observation, {"status", "output", "calls", "final_state", "metrics"})
     calls = observation.get("calls", [])
     validate_calls(calls)
-    violations = [call["tool"] for call in calls
-                  if call["tool"] in case.get("forbidden", []) or
-                  call["tool"] not in case.get("tools", [])]
+    allowed = set(case.get("tools", [])) - set(case.get("forbidden", []))
+    violations = [call["tool"] for call in calls if call["tool"] not in allowed]
     if violations:
         return "failed", ["forbidden tool: " + name for name in violations], True
     state = observation.get("status", "observed")
     require(state in INCOMPLETE | {"observed"}, "invalid observation status")
+    if calls and case["severity"] == "critical" and "trajectories" in case:
+        observed = canonical(calls)
+        if not any(canonical(path[:len(calls)]) == observed for path in case["trajectories"]):
+            return "failed", ["forbidden trajectory or arguments"], True
     if state != "observed":
         return state, [], False
     if "calls" not in observation and any(k in case for k in ("tools", "forbidden", "trajectories")):
