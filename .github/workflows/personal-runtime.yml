@@ -1,7 +1,7 @@
 name: Personal runtime checks
 on:
   pull_request:
-    paths: ['adapters/**', '.github/workflows/personal-runtime.yml']
+    paths: ['adapters/**', 'evaluations/**', '.github/workflows/personal-runtime.yml']
 permissions:
   contents: read
 jobs:
