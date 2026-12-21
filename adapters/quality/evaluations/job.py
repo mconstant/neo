@@ -114,8 +114,9 @@ def command(ctrl, action, project, request, suite):
     mutating = action == "eval-run"
     permission = "eval_run" if mutating else "status"
     runner.require(runner.identifier(suite), "invalid suite")
-    policy, _, _ = ctrl.policy(project, permission)
+    ctrl.policy(project, permission)
     with ctrl.lock(project, request), ctrl.db() as db:
+        policy, _, _ = ctrl.policy(project, permission)
         flags = ctrl.job_effective(db, project, request, permission)["features"]
         registered = policy["settings"].get("evaluations", {})
         runner.require(suite in registered, "unregistered suite")

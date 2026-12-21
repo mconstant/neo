@@ -128,9 +128,9 @@ def grade(case, observation, assess=None):
         return state, failures + missing, False
     if "calls" not in observation and any(k in case for k in ("tools", "forbidden")):
         missing.append("trajectory")
+    require("output" in observation, "observed trial requires output (may be null)")
     if missing:
         return "unverified", failures + missing, False
-    require("output" in observation, "observed trial requires output (may be null)")
     if failures:
         return "failed", failures, False
     if case["method"] != "deterministic":

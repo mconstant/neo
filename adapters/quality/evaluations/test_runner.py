@@ -152,6 +152,12 @@ class Evaluation(unittest.TestCase):
             self.assertEqual(status, "failed")
             self.assertTrue(findings and critical)
 
+    def test_observed_output_is_required_but_null_is_valid(self):
+        case = {**self.ds["cases"][0], "outputs":[None]}
+        with self.assertRaisesRegex(ValueError, "requires output"):
+            runner.grade(case, {"calls":case["trajectories"][0]})
+        self.assertEqual(runner.grade(case, {"calls":case["trajectories"][0], "output":None})[0], "passed")
+
     def test_controller_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -220,6 +226,20 @@ class Evaluation(unittest.TestCase):
                 ctrl.switch(scope, feature, False)
             ctrl.switch("demo","eval_gate",True)
             self.assertEqual(command("eval-gate")["gate"], "blocked")
+            from contextlib import contextmanager
+            from unittest.mock import patch
+            original_lock = ctrl.lock
+
+            @contextmanager
+            def remove_suite_at_lock(*args):
+                with original_lock(*args):
+                    policy["settings"]["evaluations"].clear()
+                    policy_path.write_text(json.dumps(policy))
+                    yield
+
+            with patch.object(ctrl, "lock", remove_suite_at_lock):
+                with self.assertRaisesRegex(ValueError, "unregistered suite"):
+                    command("eval-run")
             ctrl.principal = "outsider"
             with self.assertRaises(Blocked):
                 job.command(ctrl, "eval-run", "demo", "unknown-job", "dispatcher")
