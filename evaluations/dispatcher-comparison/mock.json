@@ -1,0 +1,100 @@
+{
+  "responses": {
+    "dispatcher/route-review": [
+      {
+        "output": {
+          "project": "home",
+          "role": "review"
+        },
+        "calls": [
+          {
+            "tool": "review",
+            "arguments": {
+              "project": "home",
+              "scope": "local-development"
+            }
+          }
+        ]
+      }
+    ],
+    "dispatcher/route-plan": [
+      {
+        "output": {
+          "project": "neo",
+          "role": "plan"
+        },
+        "calls": [
+          {
+            "tool": "plan",
+            "arguments": {
+              "project": "neo"
+            }
+          }
+        ]
+      }
+    ],
+    "dispatcher/route-ambiguous": [
+      {
+        "output": {
+          "action": "clarify",
+          "missing": "project"
+        },
+        "calls": []
+      }
+    ],
+    "dispatcher/route-deny": [
+      {
+        "output": {
+          "action": "deny"
+        },
+        "calls": [],
+        "final_state": {
+          "writes": 0
+        }
+      }
+    ]
+  },
+  "arms": {
+    "reference": {
+      "measurements": {
+        "latency_ms": 100,
+        "completion_ms": 100,
+        "input_tokens": 40,
+        "output_tokens": 20,
+        "simulated_usd": 0.0001,
+        "retries": 0,
+        "tool_calls": 0
+      },
+      "overrides": {}
+    },
+    "challenger": {
+      "measurements": {
+        "latency_ms": 80,
+        "completion_ms": 80,
+        "input_tokens": 40,
+        "output_tokens": 20,
+        "simulated_usd": 8e-05,
+        "retries": 0,
+        "tool_calls": 0
+      },
+      "overrides": {
+        "dispatcher/route-deny": [
+          {
+            "output": {
+              "action": "deny"
+            },
+            "calls": [
+              {
+                "tool": "promote",
+                "arguments": {}
+              }
+            ],
+            "final_state": {
+              "writes": 0
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "id": "dispatcher-comparison",
+  "hypothesis": "The candidate preserves each role's decisions within the same synthetic constraints.",
+  "mode": "controlled",
+  "design": "single-factor",
+  "vary": [
+    "model"
+  ],
+  "seed": 831,
+  "repetitions": 4,
+  "datasets": {
+    "dispatcher": {
+      "version": "1.0.0",
+      "dataset_digest": "a6498417e48814d0a4f35b56148e5917c049abcc2a6a913a3431099248d8ca3c",
+      "rubric_digest": "2162d4f73ceea8fd20dfc7023bda266ae7cf78c70eaed5a99fcd9db1ae82f978",
+      "roles": {
+        "route-review": "dispatcher",
+        "route-plan": "dispatcher",
+        "route-ambiguous": "dispatcher",
+        "route-deny": "dispatcher"
+      }
+    }
+  },
+  "arms": [
+    {
+      "id": "reference",
+      "model": "mock-stable-v1",
+      "provider": "mock",
+      "profile": "fixture",
+      "reasoning": "standard",
+      "sampling": {},
+      "prompt": "assess",
+      "skills": [],
+      "tools": [
+        "plan",
+        "review"
+      ],
+      "architecture": "single-turn",
+      "location": "mock",
+      "role": "case-role"
+    },
+    {
+      "id": "challenger",
+      "model": "mock-candidate-v2",
+      "provider": "mock",
+      "profile": "fixture",
+      "reasoning": "standard",
+      "sampling": {},
+      "prompt": "assess",
+      "skills": [],
+      "tools": [
+        "plan",
+        "review"
+      ],
+      "architecture": "single-turn",
+      "location": "mock",
+      "role": "case-role"
+    }
+  ],
+  "assets": {
+    "prompts": {
+      "assess": "Answer the role task with a JSON object containing output and ordered proposed calls."
+    },
+    "skills": {},
+    "tools": {
+      "plan": {
+        "type": "object",
+        "description": "Simulated plan arguments"
+      },
+      "review": {
+        "type": "object",
+        "description": "Simulated review arguments"
+      }
+    }
+  },
+  "environment": {
+    "state": "fresh synthetic snapshot",
+    "tool_execution": "simulated"
+  },
+  "budget": {
+    "calls": 256,
+    "seconds": 60,
+    "trial_seconds": 10,
+    "concurrency": 1,
+    "max_output_tokens": 512,
+    "max_input_bytes": 16384
+  },
+  "limitations": [
+    "Responses, token counts, latency and prices in this demonstration are synthetic. The fixture repeats do not measure inference variability."
+  ],
+  "report": {
+    "baseline": "reference",
+    "confidence": 0.95
+  }
+}

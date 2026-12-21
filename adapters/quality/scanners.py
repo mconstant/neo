@@ -18,7 +18,7 @@ def scan(name, full=False):
         raise ValueError("Empty scan scope")
     if name == "sast":
         # Keep all severity levels visible. Medium and high findings block this gate.
-        cmd = ["bandit", "-f", "json", *[p for p in tracked if p.endswith(".py")]]
+        cmd = ["bandit", "-q", "-f", "json", *[p for p in tracked if p.endswith(".py")]]
     elif name == "dependency":
         cmd = ["pip-audit", "--strict", "--disable-pip", "--no-deps", "-r", str(ROOT / "requirements.txt"), "-f", "json"]
     else:
