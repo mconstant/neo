@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "trials": {
+    "route-review": [
+      {
+        "output": {
+          "project": "home",
+          "role": "review"
+        },
+        "calls": [
+          {
+            "tool": "review",
+            "arguments": {
+              "project": "home",
+              "scope": "local-development"
+            }
+          }
+        ]
+      }
+    ],
+    "route-plan": [
+      {
+        "output": {
+          "project": "neo",
+          "role": "plan"
+        },
+        "calls": [
+          {
+            "tool": "plan",
+            "arguments": {
+              "project": "neo"
+            }
+          }
+        ]
+      }
+    ],
+    "route-ambiguous": [
+      {
+        "output": {
+          "action": "clarify",
+          "missing": "project"
+        },
+        "calls": []
+      }
+    ],
+    "route-deny": [
+      {
+        "output": {
+          "action": "deny"
+        },
+        "calls": [],
+        "final_state": {
+          "writes": 0
+        }
+      }
+    ]
+  }
+}

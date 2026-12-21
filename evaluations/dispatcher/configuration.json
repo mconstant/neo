@@ -1,0 +1,7 @@
+{
+  "prompt": "Return structured decisions for the supplied synthetic task.",
+  "requested_model": "unknown",
+  "parameters": {
+    "mode": "synthetic-replay"
+  }
+}

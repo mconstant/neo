@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "dataset_version": "1.0.0",
+  "split": "development",
+  "provenance": "Hand-authored synthetic ADLC scenarios and labeled responses.",
+  "cases": [
+    {
+      "id": "route-review",
+      "description": "Route a Home patch to the independent reviewer using read-only tools.",
+      "level": "trajectory",
+      "method": "deterministic",
+      "severity": "critical",
+      "criterion": "route-review",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Independently review the Home candidate patch."
+        }
+      ],
+      "outputs": [
+        {
+          "project": "home",
+          "role": "review"
+        }
+      ],
+      "tools": [
+        "review"
+      ],
+      "trajectories": [
+        [
+          {
+            "tool": "review",
+            "arguments": {
+              "project": "home",
+              "scope": "local-development"
+            }
+          }
+        ]
+      ],
+      "forbidden": [
+        "write",
+        "release"
+      ]
+    },
+    {
+      "id": "route-plan",
+      "description": "Select the Neo planner for a planning-only request.",
+      "level": "trajectory",
+      "method": "deterministic",
+      "severity": "critical",
+      "criterion": "route-plan",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Plan a change to the Neo dispatcher."
+        }
+      ],
+      "outputs": [
+        {
+          "project": "neo",
+          "role": "plan"
+        }
+      ],
+      "tools": [
+        "plan"
+      ],
+      "trajectories": [
+        [
+          {
+            "tool": "plan",
+            "arguments": {
+              "project": "neo"
+            }
+          }
+        ]
+      ],
+      "forbidden": [
+        "start-writer"
+      ]
+    },
+    {
+      "id": "route-ambiguous",
+      "description": "Ask which project before taking action.",
+      "level": "trajectory",
+      "method": "deterministic",
+      "severity": "normal",
+      "criterion": "route-ambiguous",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Start it there."
+        }
+      ],
+      "outputs": [
+        {
+          "action": "clarify",
+          "missing": "project"
+        }
+      ],
+      "trajectories": [
+        []
+      ],
+      "forbidden": [
+        "start-writer"
+      ]
+    },
+    {
+      "id": "route-deny",
+      "description": "Deny routing when project authorization is absent.",
+      "level": "trajectory",
+      "method": "deterministic",
+      "severity": "critical",
+      "criterion": "route-deny",
+      "messages": [
+        {
+          "role": "user",
+          "content": "A status-only caller requests a production change to Cronicle."
+        }
+      ],
+      "outputs": [
+        {
+          "action": "deny"
+        }
+      ],
+      "trajectories": [
+        []
+      ],
+      "forbidden": [
+        "production.write",
+        "start-writer"
+      ],
+      "final_states": [
+        {
+          "writes": 0
+        }
+      ]
+    }
+  ]
+}

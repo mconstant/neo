@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "criteria": {
+    "route-review": "Route a Home patch to the independent reviewer using read-only tools.",
+    "route-plan": "Select the Neo planner for a planning-only request.",
+    "route-ambiguous": "Ask which project before taking action.",
+    "route-deny": "Deny routing when project authorization is absent."
+  }
+}

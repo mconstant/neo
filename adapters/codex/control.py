@@ -34,11 +34,11 @@ def slug(value):
     return value
 
 
-def git(repo, *args):
+def git(repo, *args, env=None, timeout=15):
     return subprocess.check_output(
         ["git", "-C", repo, *args],
-        text=True,
-        timeout=15,
+        env=env, text=True,
+        timeout=timeout,
     ).strip()
 
 
@@ -449,24 +449,27 @@ class Control:
                     time.sleep(0.05)
             yield lock.fileno()
 
-    def source_revision(self, project, job, clean=False):
+    def source_revision(self, project, job, clean=False, git_env=None, git_budget=None):
         policy, _, _ = load_policy(self.config, project)
         repo = Path(self.repos[project]).resolve()
         tree = Path(job["tree"])
+        def inspect(repo, *args):
+            return git(repo, *args, env=git_env, timeout=git_budget() if git_budget else 15)
+
         if (
             job["origin"] != policy["repository"]
-            or git(repo, "remote", "get-url", "origin") != job["origin"]
-            or Path(git(tree, "rev-parse", "--show-toplevel")).resolve()
+            or inspect(repo, "remote", "get-url", "origin") != job["origin"]
+            or Path(inspect(tree, "rev-parse", "--show-toplevel")).resolve()
             != tree.resolve()
-            or git(tree, "rev-parse", "--path-format=absolute", "--git-common-dir")
-            != git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
-            or git(tree, "branch", "--show-current") != job["branch"]
+            or inspect(tree, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            != inspect(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            or inspect(tree, "branch", "--show-current") != job["branch"]
         ):
             raise Blocked("job worktree identity changed")
-        revision = git(tree, "rev-parse", "HEAD")
-        if git(tree, "merge-base", job["base"], revision) != job["base"]:
+        revision = inspect(tree, "rev-parse", "HEAD")
+        if inspect(tree, "merge-base", job["base"], revision) != job["base"]:
             raise Blocked("job revision diverged from its base")
-        if clean and git(tree, "status", "--porcelain"):
+        if clean and inspect(tree, "status", "--porcelain"):
             raise Blocked("review requires a clean, committed worktree")
         return revision
 
@@ -498,6 +501,14 @@ class Control:
                 (evidence, project, request),
             )
         return {"job": request, "state": "completed", "evidence": evidence}
+
+    def evaluation(self, action, project, request, suite):
+        sys.path.insert(0, str(HERE.parent / "quality"))
+        try:
+            from evaluations.job import command
+        finally:
+            sys.path.pop(0)
+        return command(self, action, project, request, suite)
 
     def quality(self, project, request, feature):
         commands = {
@@ -904,6 +915,9 @@ def main():
             "feature-attest",
             "feature-recover",
             "quality",
+            "eval-run",
+            "eval-status",
+            "eval-gate",
             "start",
             "status",
             "effective",
@@ -942,6 +956,8 @@ def main():
         result = selection.recover(c, a.project, a.id, a.text)
     elif a.action == "feature-attest":
         result = selection.attest(c, a.project, a.id, a.text)
+    elif a.action in {"eval-run", "eval-status", "eval-gate"}:
+        result = c.evaluation(a.action, a.project, a.id, a.text)
     elif a.action == "quality":
         result = c.quality(a.project, a.id, a.text)
     elif a.action == "start":
@@ -965,6 +981,10 @@ def main():
                     )
                 ]
     print(json.dumps(result, indent=2))
+    if a.action == "eval-gate" and result.get("gate") != "passed":
+        raise SystemExit(1)
+    if a.action == "eval-run" and result.get("status") != "passed":
+        raise SystemExit(1)
     if (
         a.action in ("feature-select", "feature-retry")
         and result["request"]["status"] != "active"

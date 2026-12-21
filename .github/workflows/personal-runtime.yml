@@ -21,6 +21,7 @@ jobs:
       - run: python3 -m playwright install --with-deps --only-shell chromium
       - run: |
           set -e
+          python3 -I -m unittest discover -s adapters/quality/evaluations
           python3 scripts/validate-plugins.py
           for suite in codex registry release quality; do
             python3 adapters/codex/check.py "adapters/$suite/features"
