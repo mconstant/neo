@@ -203,6 +203,12 @@ class Comparative(unittest.TestCase):
             self.assertEqual(
                 (broken["execution"], broken["measurements"]["input_tokens"]), ("failed", 8)
             )
+            resp.read.return_value = b'{"usage":{"prompt_tokens":8,"completion_tokens":-2,"completion_tokens_details":{"reasoning_tokens":4}}}'
+            partial = provider.request(**args)
+            self.assertEqual(partial["execution"], "failed")
+            self.assertEqual(partial["measurements"]["input_tokens"], 8)
+            self.assertEqual(partial["measurements"]["reasoning_tokens"], 4)
+            self.assertNotIn("output_tokens", partial["measurements"])
             for code, status in (
                 (401, "blocked"),
                 (404, "unavailable"),
@@ -371,6 +377,15 @@ class Comparative(unittest.TestCase):
             }
         }
         retained.write_text(json.dumps({**downgraded, "status": "pending"}))
+        with self.assertRaisesRegex(ValueError, "invalid pending receipt"):
+            command("bench-report")
+
+        # A finalized receipt from before reservation/finalization markers cannot be
+        # reconstructed as pending. Keep the old digest and reservation in the ledger.
+        with ctrl.db() as db:
+            db.execute(
+                "delete from event where kind in ('benchmark-finalized','benchmark-reservation-v1')"
+            )
         with self.assertRaisesRegex(ValueError, "invalid pending receipt"):
             command("bench-report")
 

@@ -148,6 +148,9 @@ def run_live(
                 priced += 1
         metrics["completion_ms"] = round((time.monotonic() - start) * 1000, 3)
         metrics["tool_calls"] = 0
+        for key in ("input_tokens", "output_tokens", "reasoning_tokens"):
+            if any(row["measurements"].get(key) is None for row in requests):
+                metrics[key] = None
         if priced and priced == len(requests):
             metrics["estimated_usd"] = known
         return {
@@ -268,8 +271,13 @@ def retained_receipt(db, path, project, request, suite, delivery):
             "select 1 from event where project=? and id=? and kind=? and detail=?",
             (project, request, "benchmark-finalized", data["run_id"]),
         ).fetchone()
+        current_format = db.execute(
+            "select 1 from event where project=? and id=? and kind=? and detail=?",
+            (project, request, "benchmark-reservation-v1", data["run_id"]),
+        ).fetchone()
         runner.require(
-            not finished
+            current_format
+            and not finished
             and runner.digest(header) == data["run_id"]
             and data.get("promotion_authority") == "none"
             and data.get("routing_changes") == [],
@@ -531,6 +539,10 @@ def command(ctrl, action, project, request, suite, delivery, live=False, left=No
                 "insert into event(project,id,kind,detail) values(?,?,?,?)",
                 (project, request, "benchmark-live-reserved", suite),
             )
+        db.execute(
+            "insert into event(project,id,kind,detail) values(?,?,?,?)",
+            (project, request, "benchmark-reservation-v1", key),
+        )
         ctrl.begin_attempt(db, project, request, "benchmark", key, policy)
         db.commit()
         ctrl.save(path, receipt)
