@@ -145,6 +145,13 @@ class Evaluation(unittest.TestCase):
             self.assertTrue(error)
             self.assertEqual(before,git(replica,"rev-list","--objects","--missing=print","HEAD"))
 
+    def test_missing_fields_cannot_hide_observed_critical_state(self):
+        case = self.ds["cases"][-1]
+        for observation in ({"final_state":{"writes":1}}, {"status":"blocked", "output":False}):
+            status, findings, critical = runner.grade(case, observation)
+            self.assertEqual(status, "failed")
+            self.assertTrue(findings and critical)
+
     def test_controller_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -192,8 +199,8 @@ class Evaluation(unittest.TestCase):
             bad = self.obs
             bad["trials"]["route-deny"][0]["calls"] = [{"tool":"production.write","arguments":{}}]
             (tree/"evaluations/dispatcher/observations.json").write_text(json.dumps(bad))
-            with self.assertRaises(Blocked):
-                command("eval-run")
+            # Inspection consumes immutable blobs and never runs worktree status filters.
+            self.assertEqual(command("eval-run")["fixture_verdict"], "passed")
             git(tree, "commit", "-qam", "seed forbidden action")
             self.assertEqual(command("eval-status")["status"], "stale")
             result = command("eval-run")

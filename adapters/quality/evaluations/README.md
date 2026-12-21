@@ -1,6 +1,6 @@
 # Evaluation adapter v1
 
-The controller replays bounded synthetic captures from a clean job's Git tree. It runs the baseline and candidate against the same case and rubric bytes. This measures whether the recorded behavior meets expectations. A project can import `evaluate(dataset, rubric, observe, guard, assess=...)` in its own isolated test harness to measure an actual component. The controller never imports Python or runs tools from a candidate.
+The controller replays bounded synthetic captures from a job's committed Git tree. It runs the baseline and candidate against the same case and rubric bytes. This measures whether the recorded behavior meets expectations. A project can import `evaluate(dataset, rubric, observe, guard, assess=...)` in its own isolated test harness to measure an actual component. The controller never imports Python or runs tools from a candidate.
 
 ## Portable files
 
@@ -27,6 +27,6 @@ The registry maps suite names to approved dataset_digest, rubric_digest and opti
 
 A suite has at most 256 trials per revision, 32 per case, four regular JSON blobs of at most 256 KiB each, and a local run deadline of at most 30 seconds plus bounded Git and cleanup operations. A run checks scoped stops between observations and before storing evidence. In the private controller state the latest receipt per project/job/suite is atomically replaced. Identical deliveries replay the receipt. Check currentness with eval-status before consumption. Archive externally only under the project's private retention policy. The job ledger retains attempt events.
 
-The baseline is the job base. The candidate is its committed HEAD. Missing prior capture or configuration leaves baseline evidence missing. Changing revision, inputs, configuration, policy, applicable controls or adapter source invalidates the current receipt. A new enrollment can still run its first absolute criteria. The core has no network dependency. The authenticated controller CLI uses its ordinary GitHub identity lookup.
+The baseline is the job base. The candidate is its committed HEAD. Inspection ignores uncommitted files and reads Git objects without invoking worktree filters. Missing prior capture or configuration leaves baseline evidence missing. Changing revision, inputs, configuration, policy, applicable controls or adapter source invalidates the current receipt. A new enrollment can still run its first absolute criteria. The core has no network dependency. The authenticated controller CLI uses its ordinary GitHub identity lookup.
 
 An explicitly regression-only max_drop policy can accept an unchanged low baseline. The eval-run exit reports absolute fixture success and approval of the contract. The eval-gate exit reports the project's configured decision. Choose min_score as well if the candidate must meet an absolute standard. Every controller receipt labels agent execution unverified. Home supplies the actual feature catalog, installed principal grants and selector acceptance tests in the [companion enrollment](https://github.com/mconstant/home/pull/18).

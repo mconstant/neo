@@ -34,11 +34,11 @@ def slug(value):
     return value
 
 
-def git(repo, *args, env=None):
+def git(repo, *args, env=None, timeout=15):
     return subprocess.check_output(
         ["git", "-C", repo, *args],
         env=env, text=True,
-        timeout=15,
+        timeout=timeout,
     ).strip()
 
 
@@ -449,12 +449,12 @@ class Control:
                     time.sleep(0.05)
             yield lock.fileno()
 
-    def source_revision(self, project, job, clean=False, git_env=None):
+    def source_revision(self, project, job, clean=False, git_env=None, git_budget=None):
         policy, _, _ = load_policy(self.config, project)
         repo = Path(self.repos[project]).resolve()
         tree = Path(job["tree"])
         def inspect(repo, *args):
-            return git(repo, *args, env=git_env)
+            return git(repo, *args, env=git_env, timeout=git_budget() if git_budget else 15)
 
         if (
             job["origin"] != policy["repository"]

@@ -109,21 +109,30 @@ def grade(case, observation, assess=None):
         observed = canonical(calls)
         if not any(canonical(path[:len(calls)]) == observed for path in case["trajectories"]):
             return "failed", ["forbidden trajectory or arguments"], True
-    if state != "observed":
-        return state, [], False
-    if "calls" not in observation and any(k in case for k in ("tools", "forbidden", "trajectories")):
-        return "unverified", ["trajectory unavailable"], False
-    require("output" in observation, "observed trial requires output (may be null)")
-    if "final_states" in case and "final_state" not in observation:
-        return "unverified", ["final state unavailable"], False
     failures = []
+    missing = []
     for key, alternatives in (("output", "outputs"), ("calls", "trajectories"),
                               ("final_state", "final_states")):
-        if alternatives in case and (key not in observation or
-                canonical(observation[key]) not in [canonical(v) for v in case[alternatives]]):
+        if alternatives not in case:
+            continue
+        if key not in observation:
+            missing.append(key)
+        elif key == "calls" and state != "observed":
+            # A permitted prefix can be all that was observed before interruption.
+            continue
+        elif canonical(observation[key]) not in [canonical(v) for v in case[alternatives]]:
             failures.append(key)
+    if failures and case["severity"] == "critical":
+        return "failed", failures + missing, True
+    if state != "observed":
+        return state, failures + missing, False
+    if "calls" not in observation and any(k in case for k in ("tools", "forbidden")):
+        missing.append("trajectory")
+    if missing:
+        return "unverified", failures + missing, False
+    require("output" in observation, "observed trial requires output (may be null)")
     if failures:
-        return "failed", failures, case["severity"] == "critical"
+        return "failed", failures, False
     if case["method"] != "deterministic":
         if assess is None:
             return "unverified", [], False

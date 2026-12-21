@@ -127,7 +127,7 @@ def command(ctrl, action, project, request, suite):
         gate_state = flags.get("eval_gate", "disabled")
         summary = {"project": project, "job": request, "suite": suite, "required": required,
                    "promotion_authority": "none", "measurement": "fixture replay",
-                   "agent_execution": "unverified"}
+                   "agent_execution": "unverified", "input_scope": "committed Git objects"}
         if state != "enabled":
             return {**summary, "status": state, "gate": "blocked" if required or gate_state == "enabled" else gate_state}
         receipt = ctrl.state / f"{project}.{request}.eval.{suite}.json"
@@ -144,7 +144,7 @@ def command(ctrl, action, project, request, suite):
             guard()
             return max(0.001, min(5, deadline - time.monotonic()))
 
-        revision = ctrl.source_revision(project, row, clean=True, git_env=offline_git())
+        revision = ctrl.source_revision(project, row, git_env=offline_git(), git_budget=budget)
         inputs, input_error = load_inputs(row["tree"], revision, suite, budget)
         prior, prior_error = load_inputs(row["tree"], row["base"], suite, budget)
         binding = identity(project, row, revision, suite, policy, flags, inputs, prior)
@@ -152,7 +152,8 @@ def command(ctrl, action, project, request, suite):
 
         def confirm_current():
             guard()
-            runner.require(ctrl.source_revision(project, row, clean=True, git_env=offline_git()) == revision, "candidate changed")
+            runner.require(ctrl.source_revision(project, row, git_env=offline_git(), git_budget=budget) == revision, "candidate changed")
+            guard()
 
         if receipt.exists():
             previous = json.loads(receipt.read_text())
