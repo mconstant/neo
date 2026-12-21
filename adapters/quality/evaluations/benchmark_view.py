@@ -94,8 +94,10 @@ def history(old, new, left, right):
         )
         for receipt, name in ((old, left), (new, right))
     ]
-    confounded = old.get("policy_digest") != new.get("policy_digest") or (
-        provenance[0] != provenance[1] and "model" not in dimensions
+    confounded = (
+        any(len(identities) != 1 for identities in provenance)
+        or old.get("policy_digest") != new.get("policy_digest")
+        or (provenance[0] != provenance[1] and "model" not in dimensions)
     )
     return {
         "interpretation": "descriptive-confounded" if confounded else "paired",

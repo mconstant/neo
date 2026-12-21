@@ -502,13 +502,16 @@ class Control:
             )
         return {"job": request, "state": "completed", "evidence": evidence}
 
-    def evaluation(self, action, project, request, suite):
+    def evaluation(self, action, project, request, suite, **options):
         sys.path.insert(0, str(HERE.parent / "quality"))
         try:
-            from evaluations.job import command
+            if action.startswith("bench-"):
+                from evaluations.benchmark_job import command
+            else:
+                from evaluations.job import command
         finally:
             sys.path.pop(0)
-        return command(self, action, project, request, suite)
+        return command(self, action, project, request, suite, **options)
 
     def quality(self, project, request, feature):
         commands = {
@@ -915,6 +918,7 @@ def main():
             "feature-attest",
             "feature-recover",
             "quality",
+            "bench-run", "bench-history", "bench-report", "bench-blind",
             "eval-run",
             "eval-status",
             "eval-gate",
@@ -932,6 +936,10 @@ def main():
     args.add_argument("id", nargs="?", default="*")
     args.add_argument("text", nargs="?", default="")
     args.add_argument("--depends", action="append", default=[])
+    args.add_argument("--left")
+    args.add_argument("--right")
+    args.add_argument("--delivery")
+    args.add_argument("--live", action="store_true")
     a = args.parse_args()
     identity = subprocess.check_output(
         ["gh", "api", "--hostname", "github.com", "user", "--jq", ".id"],
@@ -956,6 +964,8 @@ def main():
         result = selection.recover(c, a.project, a.id, a.text)
     elif a.action == "feature-attest":
         result = selection.attest(c, a.project, a.id, a.text)
+    elif a.action.startswith("bench-"):
+        result = c.evaluation(a.action, a.project, a.id, a.text, delivery=a.delivery, live=a.live, left=a.left, right=a.right)
     elif a.action in {"eval-run", "eval-status", "eval-gate"}:
         result = c.evaluation(a.action, a.project, a.id, a.text)
     elif a.action == "quality":
@@ -981,6 +991,8 @@ def main():
                     )
                 ]
     print(json.dumps(result, indent=2))
+    if a.action == "bench-run" and result.get("status") != "measured":
+        raise SystemExit(1)
     if a.action == "eval-gate" and result.get("gate") != "passed":
         raise SystemExit(1)
     if a.action == "eval-run" and result.get("status") != "passed":

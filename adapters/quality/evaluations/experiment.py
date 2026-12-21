@@ -275,6 +275,8 @@ def execute(manifest, suites, observe, guard, now=utc):
                     "provider_fingerprint": result.get("provider_fingerprint", "unknown"),
                     "measurements": result.get("measurements", {}),
                     "billing": result.get("billing", "unknown"),
+                    "provider_requests": result.get("requests", []),
+                    "known_estimated_usd": result.get("known_estimated_usd"),
                     "reason": result.get("reason"),
                 }
             )
