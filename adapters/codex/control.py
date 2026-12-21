@@ -499,6 +499,14 @@ class Control:
             )
         return {"job": request, "state": "completed", "evidence": evidence}
 
+    def evaluation(self, action, project, request, suite):
+        sys.path.insert(0, str(HERE.parent / "quality"))
+        try:
+            from evaluations.job import command
+        finally:
+            sys.path.pop(0)
+        return command(self, action, project, request, suite)
+
     def quality(self, project, request, feature):
         commands = {
             "browser": "browser",
@@ -946,10 +954,7 @@ def main():
     elif a.action == "feature-attest":
         result = selection.attest(c, a.project, a.id, a.text)
     elif a.action in {"eval-run", "eval-status", "eval-gate"}:
-        sys.path.insert(0, str(HERE.parent / "quality"))
-        from evaluations.job import command
-
-        result = command(c, a.action, a.project, a.id, a.text)
+        result = c.evaluation(a.action, a.project, a.id, a.text)
     elif a.action == "quality":
         result = c.quality(a.project, a.id, a.text)
     elif a.action == "start":
