@@ -11,7 +11,41 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from evaluations import benchmark_report, runner
 
 
+def seal(receipt):
+    return {**receipt, "receipt_digest": runner.digest(receipt)}
+
+
+def verify(receipt):
+    runner.require(
+        receipt.get("receipt_digest")
+        == runner.digest(
+            {k: v for k, v in receipt.items() if k not in {"receipt_digest", "currentness"}}
+        ),
+        "receipt digest mismatch",
+    )
+    m = receipt["manifest"]
+    runner.require(runner.digest(m) == receipt["manifest_digest"], "manifest digest mismatch")
+    expected = {
+        (arm["id"], suite + "/" + case, role, i)
+        for arm in m["arms"]
+        for suite, spec in m["datasets"].items()
+        for case, role in spec["roles"].items()
+        for i in range(1, m["repetitions"] + 1)
+    }
+    rows = receipt["rows"]
+    actual = {(r["arm"], r["case"], r["role"], r["trial"]) for r in rows}
+    runner.require(
+        actual == expected and len(actual) == len(rows), "missing, duplicated or unexpected trial"
+    )
+    runner.require(
+        all(runner.digest(r["observation"]) == r["output_digest"] for r in rows),
+        "output digest mismatch",
+    )
+
+
 def history(old, new, left, right):
+    verify(old)
+    verify(new)
     a, b = old["manifest"], new["manifest"]
     runner.require(
         old["status"] == new["status"] == "measured"
@@ -33,7 +67,7 @@ def history(old, new, left, right):
         "cannot compare mock and live",
     )
     changes = {k: [arms[0][k], arms[1][k]] for k in arms[0] if k != "id" and arms[0][k] != arms[1][k]}
-    dimensions = set(changes) - {"profile"}
+    dimensions = set(changes)
     for key, group in (("prompt", "prompts"), ("skills", "skills"), ("tools", "tools")):
         selected = [
             [m["assets"][group][name] for name in ([arm[key]] if key == "prompt" else arm[key])]
@@ -61,7 +95,7 @@ def history(old, new, left, right):
                 [r for r in old["rows"] if r["arm"] == left and r["role"] == role],
                 [r for r in new["rows"] if r["arm"] == right and r["role"] == role],
             )
-            for role in new["analysis"]
+            for role in sorted({r["role"] for r in new["rows"]})
         },
         "routing_changes": [],
     }
@@ -69,13 +103,20 @@ def history(old, new, left, right):
 
 def blind(receipt, left, right, seed):
     runner.require(left != right, "select two distinct arms")
-    rng = random.Random(seed)
+    verify(receipt)
+    runner.require(receipt.get("blind_export") == "owner-local", "blind export not enrolled")
+    rng = random.SystemRandom() if seed is None else random.Random(seed)
     a = {(r["case"], r["trial"]): r for r in receipt["rows"] if r["arm"] == left}
     b = {(r["case"], r["trial"]): r for r in receipt["rows"] if r["arm"] == right}
     runner.require(a and a.keys() == b.keys(), "unpaired judge inputs")
     packet, key = [], {}
     for k in sorted(a):
         if a[k]["execution"] != "observed" or b[k]["execution"] != "observed":
+            continue
+        if any(
+            not isinstance(row["observation"], dict) or "output" not in row["observation"]
+            for row in (a[k], b[k])
+        ):
             continue
         order = [a[k], b[k]]
         rng.shuffle(order)
@@ -179,7 +220,8 @@ def main():
     ap.add_argument("--right")
     ap.add_argument("--key", type=Path)
     ap.add_argument("--annotations", type=Path)
-    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--seed", type=int)
+    ap.add_argument("--packet", type=Path)
     args = ap.parse_args()
     receipt = json.loads(args.receipt.read_bytes())
     if args.action == "markdown":
@@ -188,9 +230,16 @@ def main():
     if args.action == "compare":
         out = history(json.loads(args.baseline.read_bytes()), receipt, args.left, args.right)
     elif args.action == "blind":
+        runner.require(
+            args.packet and args.key and args.key != args.packet,
+            "provide separate private packet and key paths",
+        )
         out, key = blind(receipt, args.left, args.right, args.seed)
         with os.fdopen(os.open(args.key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as dest:
             json.dump(key, dest)
+        with os.fdopen(os.open(args.packet, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as dest:
+            json.dump(out, dest)
+        return
     elif args.action == "calibrate":
         out = calibration(json.loads(args.key.read_bytes()), json.loads(args.annotations.read_bytes()))
     else:
