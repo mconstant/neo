@@ -192,12 +192,14 @@ def gate(candidate, comparison, rules):
         return "failed"
     if candidate["trials"] != sum(candidate["counts"].get(s, 0) for s in ("passed", "failed")):
         return "blocked"
+    if not rules and candidate["counts"].get("failed", 0):
+        return "failed"
     if "min_score" in rules and candidate["mean"] < rules["min_score"]:
         return "failed"
     if "max_drop" in rules:
         delta = (comparison or {}).get("score_delta")
         if delta is None:
             return "blocked"
-        if delta < -rules["max_drop"]:
+        if delta < -rules["max_drop"] and not math.isclose(delta, -rules["max_drop"], abs_tol=1e-15, rel_tol=0):
             return "failed"
     return "passed"

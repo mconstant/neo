@@ -68,6 +68,19 @@ class Evaluation(unittest.TestCase):
         self.assertEqual(runner.gate(after, delta, {"min_score":0.5}), "passed")
         self.assertEqual(runner.gate(after, None, {"max_drop":0.1}), "blocked")
 
+    def test_reused_ids_do_not_pair_changed_inputs(self):
+        prior = copy.deepcopy(self.inputs)
+        prior["dataset"]["cases"][0]["messages"][0]["content"] = "Different request"
+        result = job.report({"input_digests":{k:runner.digest(v) for k,v in self.inputs.items()}},
+                            self.inputs, prior, {"thresholds":{"max_drop":0}}, noop)
+        self.assertEqual(result["baseline_status"], "stale")
+        self.assertIsNone(result["comparison"])
+
+    def test_exact_tolerance_and_default_failure(self):
+        summary = {"critical_failures":[], "trials":10, "counts":{"passed":7,"failed":3}, "mean":0.7}
+        self.assertEqual(runner.gate(summary, {"score_delta":0.7-0.8}, {"max_drop":0.1}), "passed")
+        self.assertEqual(runner.gate(summary, None, {}), "failed")
+
     def test_controller_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -104,7 +117,8 @@ class Evaluation(unittest.TestCase):
             def command(action):
                 return job.command(ctrl, action, "demo", "case", "dispatcher")
             self.assertEqual(command("eval-status")["status"], "pending")
-            self.assertEqual(command("eval-run")["gate"], "passed")
+            self.assertEqual(command("eval-run")["fixture_verdict"], "passed")
+            self.assertEqual(command("eval-gate")["gate"], "blocked")
             self.assertEqual(command("eval-run"), command("eval-status"))
             bad = self.obs
             bad["trials"]["route-deny"][0]["calls"] = [{"tool":"production.write","arguments":{}}]

@@ -29,6 +29,15 @@ def snapshot(tree, sha, suite, names):
     return values
 
 
+def load_inputs(tree, sha, suite):
+    try:
+        values = snapshot(tree, sha, suite, FILES)
+        runner.canonical(values)  # Reject non-finite numbers before binding a receipt.
+        return values, None
+    except (ValueError, TypeError, RecursionError, OSError, subprocess.SubprocessError) as exc:
+        return {}, f"invalid evaluation inputs at {sha}: {type(exc).__name__}"
+
+
 def identity(project, job, revision, suite, policy, effective, inputs, prior):
     sources = [Path(__file__), Path(runner.__file__), Path(__file__).parents[2] / "codex/control.py"]
     return {"version": 1, "project": project, "job": job["id"], "suite": suite,
@@ -60,14 +69,20 @@ def report(binding, inputs, prior, policy, guard):
     baseline = None
     comparison = None
     baseline_model = None
-    if "observations" in prior and "configuration" in prior:
+    baseline_status = "missing"
+    same_cases = all(k in prior and runner.digest(prior[k]) == runner.digest(inputs[k])
+                     for k in ("dataset", "rubric"))
+    if prior and not same_cases:
+        baseline_status = "stale"
+    if same_cases and "observations" in prior and "configuration" in prior:
         baseline_model = configuration(prior["configuration"])
         baseline = runner.replay(dataset, rubric, prior["observations"], guard)
         comparison = runner.compare(baseline, candidate)
+        baseline_status = baseline["status"]
     pinned = all(policy.get(k + "_digest") == binding["input_digests"][k] for k in ("dataset", "rubric"))
     verdict = runner.gate(candidate, comparison, policy.get("thresholds", {}))
     return {"status": candidate["status"], "model": model, "candidate": candidate,
-            "baseline_status": baseline["status"] if baseline else "missing", "baseline": baseline,
+            "baseline_status": baseline_status, "baseline": baseline,
             "baseline_model": baseline_model, "comparison": comparison, "approved_contract": pinned,
             "gate": verdict if pinned else "blocked"}
 
@@ -93,8 +108,8 @@ def command(ctrl, action, project, request, suite):
             return {**summary, "status": state, "gate": "blocked" if required else gate_state}
         receipt = ctrl.state / f"{project}.{request}.eval.{suite}.json"
         revision = ctrl.source_revision(project, row, clean=True)
-        inputs = snapshot(row["tree"], revision, suite, FILES)
-        prior = snapshot(row["tree"], row["base"], suite, ("configuration", "observations"))
+        inputs, input_error = load_inputs(row["tree"], revision, suite)
+        prior, prior_error = load_inputs(row["tree"], row["base"], suite)
         binding = identity(project, row, revision, suite, policy, flags, inputs, prior)
         key = runner.digest(binding)
         if receipt.exists():
@@ -117,12 +132,16 @@ def command(ctrl, action, project, request, suite):
                            ["features"] == flags, "evaluation controls changed or stopped")
 
         try:
+            runner.require(not (input_error or prior_error), input_error or prior_error)
             result = report(binding, inputs, prior, registered[suite], guard)
         except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
             result = {"status": "blocked", "gate": "blocked", "reason": str(exc)[:256]}
         db.execute("begin immediate")
         guard()
         runner.require(ctrl.source_revision(project, row, clean=True) == revision, "candidate changed")
+        result["fixture_verdict"] = result["gate"] if gate_state == "enabled" else gate_state
+        if required and result["gate"] == "passed":
+            result.update(gate="blocked", gate_reason="independent execution evidence required")
         if gate_state != "enabled":
             result["gate"] = "blocked" if required else gate_state
         evidence = {**summary, **binding, **result, "run_id": key}
