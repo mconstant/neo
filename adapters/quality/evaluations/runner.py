@@ -111,6 +111,8 @@ def grade(case, observation, assess=None):
     if "calls" not in observation and any(k in case for k in ("tools", "forbidden", "trajectories")):
         return "unverified", ["trajectory unavailable"], False
     require("output" in observation, "observed trial requires output (may be null)")
+    if "final_states" in case and "final_state" not in observation:
+        return "unverified", ["final state unavailable"], False
     failures = []
     for key, alternatives in (("output", "outputs"), ("calls", "trajectories"),
                               ("final_state", "final_states")):

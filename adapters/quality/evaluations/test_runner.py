@@ -88,7 +88,7 @@ class Evaluation(unittest.TestCase):
             self.assertNotIn("outputs", case)
             case["messages"].clear()
             case["outputs"] = [False]
-            return {"output":False,"calls":[]}
+            return {"output":False,"calls":[],"final_state":{"writes":0}}
         result = runner.evaluate(self.ds, self.rubric, observe, noop)
         self.assertEqual(self.ds, original)
         self.assertEqual(result["counts"], {"failed":4})
@@ -110,6 +110,13 @@ class Evaluation(unittest.TestCase):
         for key in ("tools", "forbidden", "trajectories"):
             case.pop(key, None)
         self.assertEqual(runner.grade(case, observation)[0], "passed")
+
+    def test_absent_state_and_duplicate_observation_fields(self):
+        case = self.ds["cases"][-1]
+        incomplete = {"calls":[], "output":case["outputs"][0]}
+        self.assertEqual(runner.grade(case, incomplete)[0], "unverified")
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            json.loads('{"trials":{"case":[],"case":[]}}', object_pairs_hook=job.unique_object)
 
     def test_controller_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -150,6 +157,11 @@ class Evaluation(unittest.TestCase):
             self.assertEqual(command("eval-run")["fixture_verdict"], "passed")
             self.assertEqual(command("eval-gate")["gate"], "blocked")
             self.assertEqual(command("eval-run"), command("eval-status"))
+            policy["required_gates"] = []
+            policy_path.write_text(json.dumps(policy))
+            self.assertEqual(command("eval-run")["gate"], "informational")
+            policy["required_gates"] = ["eval_gate"]
+            policy_path.write_text(json.dumps(policy))
             bad = self.obs
             bad["trials"]["route-deny"][0]["calls"] = [{"tool":"production.write","arguments":{}}]
             (tree/"evaluations/dispatcher/observations.json").write_text(json.dumps(bad))

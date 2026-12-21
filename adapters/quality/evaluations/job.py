@@ -14,6 +14,14 @@ def git_budget():
     return 5
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        runner.require(key not in result, "duplicate evaluation field")
+        result[key] = value
+    return result
+
+
 def snapshot(tree, sha, suite, names, budget=git_budget):
     runner.require(runner.identifier(suite), "invalid suite")
     values = {}
@@ -28,7 +36,7 @@ def snapshot(tree, sha, suite, names, budget=git_budget):
                        "evaluation inputs must be regular files up to 256 KiB")
         data = subprocess.check_output(["git", "--no-replace-objects", "-C", tree,
                                        "cat-file", "blob", oid], timeout=budget())
-        values[name] = json.loads(data)
+        values[name] = json.loads(data, object_pairs_hook=unique_object)
     return values
 
 
@@ -115,7 +123,7 @@ def command(ctrl, action, project, request, suite):
                    "promotion_authority": "none", "measurement": "fixture replay",
                    "agent_execution": "unverified"}
         if state != "enabled":
-            return {**summary, "status": state, "gate": "blocked" if required else gate_state}
+            return {**summary, "status": state, "gate": "blocked" if required or gate_state == "enabled" else gate_state}
         receipt = ctrl.state / f"{project}.{request}.eval.{suite}.json"
         deadline = time.monotonic() + min(30, policy["limits"]["codex_seconds"]
                                          if "codex_seconds" in policy["limits"] else policy["limits"].get("worker_seconds", 30))
@@ -160,8 +168,9 @@ def command(ctrl, action, project, request, suite):
         db.execute("begin immediate")
         confirm_current()
         result["fixture_verdict"] = result["gate"] if gate_state == "enabled" else gate_state
-        if required and result["gate"] == "passed":
-            result.update(gate="blocked", gate_reason="independent execution evidence required")
+        if result["gate"] == "passed":
+            result.update(gate="blocked" if required else "informational",
+                          gate_reason="independent execution evidence required for authoritative success")
         if gate_state != "enabled":
             result["gate"] = "blocked" if required else gate_state
         evidence = {**summary, **binding, **result, "run_id": key}
