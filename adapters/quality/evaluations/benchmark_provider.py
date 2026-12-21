@@ -50,6 +50,7 @@ def request(adapter, model, reasoning, sampling, messages, limit, seconds, port=
         if reasoning is not None:
             body["reasoning_effort"] = reasoning
     start = time.monotonic()
+    metrics = {}
     try:
         headers["Content-Type"] = "application/json"
         connection.request("POST", path, json.dumps(body).encode(), headers)
@@ -73,29 +74,32 @@ def request(adapter, model, reasoning, sampling, messages, limit, seconds, port=
         if not isinstance(reply, dict) or not isinstance(reply.get("usage", {}), dict):
             raise ValueError("invalid provider envelope")
         usage = reply.get("usage", {})
+        keys = (
+            ("input_tokens", "output_tokens")
+            if adapter == "anthropic-messages"
+            else ("prompt_tokens", "completion_tokens")
+        )
+        details = usage.get("completion_tokens_details", {})
+        counts = {
+            "input_tokens": usage.get(keys[0]),
+            "output_tokens": usage.get(keys[1]),
+            "reasoning_tokens": details.get("reasoning_tokens") if isinstance(details, dict) else None,
+        }
+        valid = lambda v: type(v) is int and 0 <= v <= 2**40
+        metrics.update({k: v for k, v in counts.items() if valid(v)})
+        if any(v is not None and not valid(v) for v in counts.values()):
+            raise ValueError("invalid usage")
+        metrics.update(latency_ms=round((time.monotonic() - start) * 1000, 3), retries=0)
         for identity in ("model", "system_fingerprint"):
             value = reply.get(identity)
             if value is not None and (not isinstance(value, str) or not 1 <= len(value) <= 256):
                 raise ValueError("invalid provider identity")
         if adapter == "anthropic-messages":
             output = "".join(block["text"] for block in reply["content"] if block["type"] == "text")
-            input_count, output_count = usage.get("input_tokens"), usage.get("output_tokens")
         else:
             output = reply["choices"][0]["message"]["content"]
-            input_count, output_count = usage.get("prompt_tokens"), usage.get("completion_tokens")
-        metrics = {
-            "input_tokens": input_count,
-            "output_tokens": output_count,
-            "reasoning_tokens": usage.get("completion_tokens_details", {}).get("reasoning_tokens"),
-            "latency_ms": round((time.monotonic() - start) * 1000, 3),
-            "retries": 0,
-        }
-        if not isinstance(output, str) or any(
-            v is not None and (type(v) is not int or v < 0 or v > 2**40)
-            for k, v in metrics.items()
-            if k.endswith("_tokens")
-        ):
-            raise ValueError("invalid usage or response")
+        if not isinstance(output, str):
+            raise ValueError("invalid response text")
         return {
             "execution": "observed",
             "text": output,
@@ -116,7 +120,7 @@ def request(adapter, model, reasoning, sampling, messages, limit, seconds, port=
         return {
             "execution": "failed",
             "reason": "provider transport or response invalid",
-            "measurements": {"latency_ms": round((time.monotonic() - start) * 1000, 3)},
+            "measurements": {**metrics, "latency_ms": round((time.monotonic() - start) * 1000, 3)},
         }
     finally:
         connection.close()

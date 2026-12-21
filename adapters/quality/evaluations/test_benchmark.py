@@ -198,6 +198,11 @@ class Comparative(unittest.TestCase):
             ):
                 resp.read.return_value = invalid
                 self.assertEqual(provider.request(**args)["execution"], "failed")
+            resp.read.return_value = b'{"model":{},"usage":{"prompt_tokens":8,"completion_tokens":12}}'
+            broken = provider.request(**args)
+            self.assertEqual(
+                (broken["execution"], broken["measurements"]["input_tokens"]), ("failed", 8)
+            )
             for code, status in (
                 (401, "blocked"),
                 (404, "unavailable"),
@@ -342,6 +347,32 @@ class Comparative(unittest.TestCase):
         for action in ("bench-report", "bench-run", "bench-blind"):
             with self.assertRaisesRegex(ValueError, "differs from ledger"):
                 command(action)
+
+        downgraded = {
+            k: v
+            for k, v in receipt.items()
+            if k
+            in {
+                "project",
+                "job",
+                "experiment",
+                "delivery",
+                "principal",
+                "candidate_sha",
+                "baseline_sha",
+                "policy_digest",
+                "provider_conditions",
+                "live",
+                "package_digest",
+                "adapter_digest",
+                "run_id",
+                "routing_changes",
+                "promotion_authority",
+            }
+        }
+        retained.write_text(json.dumps({**downgraded, "status": "pending"}))
+        with self.assertRaisesRegex(ValueError, "invalid pending receipt"):
+            command("bench-report")
 
     def test_partial_provider_usage(self):
         arm = {**self.m["arms"][0], "architecture": "plan-then-answer"}

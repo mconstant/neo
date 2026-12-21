@@ -259,7 +259,22 @@ def retained_receipt(db, path, project, request, suite, delivery):
     ).fetchone()
     runner.require(bound, "unknown delivery reservation")
     if data.get("status") == "pending":
-        runner.require("rows" not in data and "analysis" not in data, "invalid pending receipt")
+        header = {
+            k: v
+            for k, v in data.items()
+            if k not in {"status", "routing_changes", "promotion_authority", "run_id", "request_log"}
+        }
+        finished = db.execute(
+            "select 1 from event where project=? and id=? and kind=? and detail=?",
+            (project, request, "benchmark-finalized", data["run_id"]),
+        ).fetchone()
+        runner.require(
+            not finished
+            and runner.digest(header) == data["run_id"]
+            and data.get("promotion_authority") == "none"
+            and data.get("routing_changes") == [],
+            "invalid pending receipt",
+        )
         return {
             k: data[k]
             for k in (
@@ -537,6 +552,10 @@ def command(ctrl, action, project, request, suite, delivery, live=False, left=No
         db.execute(
             "insert into event(project,id,kind,detail) values(?,?,?,?)",
             (project, request, "benchmark-receipt", receipt["receipt_digest"]),
+        )
+        db.execute(
+            "insert into event(project,id,kind,detail) values(?,?,?,?)",
+            (project, request, "benchmark-finalized", receipt["run_id"]),
         )
         ctrl.save(path, receipt)
         return receipt
