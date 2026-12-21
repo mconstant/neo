@@ -93,6 +93,16 @@ class Evaluation(unittest.TestCase):
         self.assertEqual(self.ds, original)
         self.assertEqual(result["counts"], {"failed":4})
 
+    def test_invalid_baseline_preserves_absolute_measurement(self):
+        prior = copy.deepcopy(self.inputs)
+        prior["configuration"].clear()
+        binding = {"input_digests":{k:runner.digest(v) for k,v in self.inputs.items()}}
+        policy = {k+"_digest":binding["input_digests"][k] for k in ("rubric","dataset")}
+        result = job.report(binding, self.inputs, prior, policy, noop)
+        self.assertEqual((result["status"], result["baseline_status"]), ("passed","blocked"))
+        self.assertIsNone(result["comparison"])
+        self.assertEqual(result["gate"], "passed")
+
     def test_controller_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

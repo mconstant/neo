@@ -8,30 +8,33 @@ from pathlib import Path
 from . import runner
 
 FILES = ("dataset", "rubric", "configuration", "observations")
-EMPTY_CAPTURE = {"version": 1, "trials": {}}
 
 
-def snapshot(tree, sha, suite, names):
+def git_budget():
+    return 5
+
+
+def snapshot(tree, sha, suite, names, budget=git_budget):
     runner.require(runner.identifier(suite), "invalid suite")
     values = {}
     for name in names:
         path = f"evaluations/{suite}/{name}.json"
         entry = subprocess.check_output(["git", "--no-replace-objects", "-C", tree, "ls-tree",
-                                         "-l", sha, "--", path], timeout=5).decode()
+                                         "-l", sha, "--", path], timeout=budget()).decode()
         if not entry:
             continue
         mode, kind, oid, size = entry.split("\t")[0].split()
         runner.require(mode == "100644" and kind == "blob" and int(size) <= 262144,
                        "evaluation inputs must be regular files up to 256 KiB")
         data = subprocess.check_output(["git", "--no-replace-objects", "-C", tree,
-                                       "cat-file", "blob", oid], timeout=5)
+                                       "cat-file", "blob", oid], timeout=budget())
         values[name] = json.loads(data)
     return values
 
 
-def load_inputs(tree, sha, suite):
+def load_inputs(tree, sha, suite, budget):
     try:
-        values = snapshot(tree, sha, suite, FILES)
+        values = snapshot(tree, sha, suite, FILES, budget)
         runner.canonical(values)  # Reject non-finite numbers before binding a receipt.
         return values, None
     except (ValueError, TypeError, RecursionError, OSError, subprocess.SubprocessError) as exc:
@@ -59,7 +62,7 @@ def configuration(doc):
             "provider": runner.UNKNOWN}
 
 
-def report(binding, inputs, prior, policy, guard):
+def report(binding, inputs, prior, policy, guard, prior_error=None):
     missing = sorted(set(FILES) - inputs.keys())
     if missing:
         return {"status": "blocked", "missing_inputs": missing, "gate": "blocked"}
@@ -74,15 +77,21 @@ def report(binding, inputs, prior, policy, guard):
                      for k in ("dataset", "rubric"))
     if prior and not same_cases:
         baseline_status = "stale"
-    if same_cases and "observations" in prior and "configuration" in prior:
-        baseline_model = configuration(prior["configuration"])
-        baseline = runner.replay(dataset, rubric, prior["observations"], guard)
-        comparison = runner.compare(baseline, candidate)
-        baseline_status = baseline["status"]
+    if prior_error:
+        baseline_status = "blocked"
+    elif same_cases and "observations" in prior and "configuration" in prior:
+        try:
+            baseline_model = configuration(prior["configuration"])
+            baseline = runner.replay(dataset, rubric, prior["observations"], guard)
+            comparison = runner.compare(baseline, candidate)
+            baseline_status = baseline["status"]
+        except (ValueError, TypeError, KeyError, OverflowError, RecursionError) as exc:
+            baseline_status, prior_error = "blocked", str(exc)[:256]
+    guard()
     pinned = all(policy.get(k + "_digest") == binding["input_digests"][k] for k in ("dataset", "rubric"))
     verdict = runner.gate(candidate, comparison, policy.get("thresholds", {}))
     return {"status": candidate["status"] if pinned else "unverified", "model": model, "candidate": candidate,
-            "baseline_status": baseline_status, "baseline": baseline,
+            "baseline_status": baseline_status, "baseline_error": prior_error, "baseline": baseline,
             "baseline_model": baseline_model, "comparison": comparison, "approved_contract": pinned,
             "gate": verdict if pinned else "blocked"}
 
@@ -103,19 +112,32 @@ def command(ctrl, action, project, request, suite):
         state = flags.get("eval_run", "disabled")
         gate_state = flags.get("eval_gate", "disabled")
         summary = {"project": project, "job": request, "suite": suite, "required": required,
-                   "promotion_authority": "none"}
+                   "promotion_authority": "none", "measurement": "fixture replay",
+                   "agent_execution": "unverified"}
         if state != "enabled":
             return {**summary, "status": state, "gate": "blocked" if required else gate_state}
         receipt = ctrl.state / f"{project}.{request}.eval.{suite}.json"
-        revision = ctrl.source_revision(project, row, clean=True)
-        inputs, input_error = load_inputs(row["tree"], revision, suite)
-        prior, prior_error = load_inputs(row["tree"], row["base"], suite)
-        binding = identity(project, row, revision, suite, policy, flags, inputs, prior)
-        key = runner.digest(binding)
-        def confirm_current():
+        deadline = time.monotonic() + min(30, policy["limits"]["codex_seconds"]
+                                         if "codex_seconds" in policy["limits"] else policy["limits"].get("worker_seconds", 30))
+
+        def guard():
             current, _, _ = ctrl.policy(project, permission)
+            runner.require(time.monotonic() < deadline, "evaluation timed out")
             runner.require(current == policy and ctrl.job_effective(db, project, request, permission)
                            ["features"] == flags, "evaluation controls changed or stopped")
+
+        def budget():
+            guard()
+            return max(0.001, min(5, deadline - time.monotonic()))
+
+        revision = ctrl.source_revision(project, row, clean=True)
+        inputs, input_error = load_inputs(row["tree"], revision, suite, budget)
+        prior, prior_error = load_inputs(row["tree"], row["base"], suite, budget)
+        binding = identity(project, row, revision, suite, policy, flags, inputs, prior)
+        key = runner.digest(binding)
+
+        def confirm_current():
+            guard()
             runner.require(ctrl.source_revision(project, row, clean=True) == revision, "candidate changed")
 
         if receipt.exists():
@@ -130,22 +152,12 @@ def command(ctrl, action, project, request, suite):
             return {**summary, "status": "pending", "gate": "blocked" if required or gate_state == "enabled" else gate_state}
         ctrl.begin_attempt(db, project, request, "eval_run", key, policy)
         db.commit()
-        deadline = time.monotonic() + min(30, policy["limits"]["codex_seconds"]
-                                         if "codex_seconds" in policy["limits"] else 30)
-
-        def guard():
-            current, _, _ = ctrl.policy(project, permission)
-            runner.require(time.monotonic() < deadline, "evaluation timed out")
-            runner.require(current == policy and ctrl.job_effective(db, project, request, permission)
-                           ["features"] == flags, "evaluation controls changed or stopped")
-
         try:
-            runner.require(not (input_error or prior_error), input_error or prior_error)
-            result = report(binding, inputs, prior, registered[suite], guard)
+            runner.require(not input_error, input_error)
+            result = report(binding, inputs, prior, registered[suite], guard, prior_error)
         except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
             result = {"status": "blocked", "gate": "blocked", "reason": str(exc)[:256]}
         db.execute("begin immediate")
-        guard()
         confirm_current()
         result["fixture_verdict"] = result["gate"] if gate_state == "enabled" else gate_state
         if required and result["gate"] == "passed":
