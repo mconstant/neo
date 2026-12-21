@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import os
 import random
 import sys
 from pathlib import Path
@@ -42,6 +41,14 @@ def verify(receipt):
         "output digest mismatch",
     )
 
+    constraints = {
+        role: group.get("project_constraints", {}) for role, group in receipt["analysis"].items()
+    }
+    runner.require(
+        receipt["analysis"] == benchmark_report.analyze(receipt, constraints),
+        "derived analysis disagrees with trial rows",
+    )
+
 
 def history(old, new, left, right):
     verify(old)
@@ -77,7 +84,22 @@ def history(old, new, left, right):
             dimensions.add(key)
     runner.require(dimensions <= set(b["vary"]), "historical inputs differ outside declared factors")
     profile_difference = old.get("policy_digest") != new.get("policy_digest") or "profile" in changes
+    provenance = [
+        sorted(
+            {
+                (r["resolved_model"], r["model_version"], r["provider_fingerprint"])
+                for r in receipt["rows"]
+                if r["arm"] == name
+            }
+        )
+        for receipt, name in ((old, left), (new, right))
+    ]
+    confounded = old.get("policy_digest") != new.get("policy_digest") or (
+        provenance[0] != provenance[1] and "model" not in dimensions
+    )
     return {
+        "interpretation": "descriptive-confounded" if confounded else "paired",
+        "identity_provenance": provenance,
         "baseline_run": old["run_id"],
         "candidate_run": new["run_id"],
         "baseline_sha": old["candidate_sha"],
@@ -104,7 +126,6 @@ def history(old, new, left, right):
 def blind(receipt, left, right, seed):
     runner.require(left != right, "select two distinct arms")
     verify(receipt)
-    runner.require(receipt.get("blind_export") == "owner-local", "blind export not enrolled")
     rng = random.SystemRandom() if seed is None else random.Random(seed)
     a = {(r["case"], r["trial"]): r for r in receipt["rows"] if r["arm"] == left}
     b = {(r["case"], r["trial"]): r for r in receipt["rows"] if r["arm"] == right}
@@ -197,6 +218,7 @@ def calibration(key, annotations):
 
 
 def trace(receipt):
+    verify(receipt)
     return [
         {
             "run_id": receipt["run_id"],
@@ -213,33 +235,21 @@ def trace(receipt):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("action", choices=["markdown", "compare", "blind", "calibrate", "trace"])
+    ap.add_argument("action", choices=["markdown", "compare", "calibrate", "trace"])
     ap.add_argument("receipt", type=Path)
     ap.add_argument("--baseline", type=Path)
     ap.add_argument("--left")
     ap.add_argument("--right")
     ap.add_argument("--key", type=Path)
     ap.add_argument("--annotations", type=Path)
-    ap.add_argument("--seed", type=int)
-    ap.add_argument("--packet", type=Path)
     args = ap.parse_args()
     receipt = json.loads(args.receipt.read_bytes())
+    verify(receipt)
     if args.action == "markdown":
         print(benchmark_report.markdown(receipt))
         return
     if args.action == "compare":
         out = history(json.loads(args.baseline.read_bytes()), receipt, args.left, args.right)
-    elif args.action == "blind":
-        runner.require(
-            args.packet and args.key and args.key != args.packet,
-            "provide separate private packet and key paths",
-        )
-        out, key = blind(receipt, args.left, args.right, args.seed)
-        with os.fdopen(os.open(args.key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as dest:
-            json.dump(key, dest)
-        with os.fdopen(os.open(args.packet, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as dest:
-            json.dump(out, dest)
-        return
     elif args.action == "calibrate":
         out = calibration(json.loads(args.key.read_bytes()), json.loads(args.annotations.read_bytes()))
     else:

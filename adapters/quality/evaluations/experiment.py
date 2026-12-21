@@ -161,7 +161,11 @@ def validate(manifest, suites):
         all(integer(budget[k], *interval) for k, interval in limits.items()), "invalid resource budget"
     )
     runner.require(
-        len(cases) * len(arms) * manifest["repetitions"] <= budget["calls"], "call budget insufficient"
+        len(cases)
+        * sum(2 if a["architecture"] == "plan-then-answer" else 1 for a in arms)
+        * manifest["repetitions"]
+        <= budget["calls"],
+        "call budget insufficient",
     )
     return cases
 
@@ -223,7 +227,11 @@ def execute(manifest, suites, observe, guard, now=utc):
                     or finish - trial_start > budget["trial_seconds"]
                     or (tokens is not None and tokens > steps * budget["max_output_tokens"])
                 ):
-                    result = {"execution": "blocked", "reason": "time or output budget exceeded"}
+                    result = {
+                        **result,
+                        "execution": "blocked",
+                        "reason": "time or output budget exceeded",
+                    }
             state = result["execution"]
             runner.require(
                 state in {"observed", "unavailable", "unsupported", "blocked", "failed", "missing"},

@@ -164,17 +164,15 @@ def analyze(receipt, advice=None):
         eligible = sorted(
             a["id"] for a in receipt["manifest"]["arms"] if meets_constraints(a, arms[a["id"]], rules)
         )
-        shortlist = [
-            k
-            for k in eligible
-            if k == base
-            or (comparisons[k]["effect"] is not None and comparisons[k]["outcome"] != "lower")
-        ]
+        shortlist = [k for k in eligible if k == base or comparisons[k]["outcome"] == "higher"]
         roles[role] = {
             "arms": arms,
             "vs_baseline": comparisons,
             "eligible": eligible,
             "project_constraints": rules,
+            "insufficient_comparative_evidence": [
+                k for k in eligible if k != base and comparisons[k]["outcome"] == "inconclusive"
+            ],
             "pareto": {
                 k: frontier(arms, k)
                 for k in ("charged_usd", "estimated_usd", "simulated_usd", "latency_ms")
