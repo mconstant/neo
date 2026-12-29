@@ -108,3 +108,10 @@ separate input. The default and explicitly granted review profiles share the
 same contract and retain distinct receipts. This applies to project review
 requests only. Matrix attestations and production approvals follow their own
 paths. Installing a new runtime requires separate operator action.
+
+The text reviewer accepts a committed diff of at most 60,000 characters
+from the job base. Plan smaller jobs when changes span multiple components.
+A rejected submission supplies no review evidence. Retain each component's
+base, reviewed revision and disposition, then have an independent reviewer
+check the integrated result and rerun the project's acceptance checks on
+the proposed merge revision. Never truncate the diff to obtain a receipt.
