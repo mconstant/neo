@@ -174,3 +174,26 @@ def shown(c):
         "model": "two-model",
     }
     assert c.routes == {"plan": expected, "review": expected}
+
+
+@when("the legacy reviewer and a configured model review the same task")
+def review_profiles(c):
+    c.requests = []
+
+    def capture(project, request, role, cmd, cwd, source, out, seconds, **kwargs):
+        c.requests.append(json.load(source))
+        complete(project, request, role, cmd, cwd, source, out, seconds, **kwargs)
+
+    with patch.object(c.ctrl, "supervise", side_effect=capture):
+        c.default_review = c.ctrl.worker("one", "checks", "review")
+        configure(c, "one-model", ["one-model"])
+        c.named_review = c.ctrl.worker("one", "checks", "review")
+
+
+@then("the same review contract is dispatched to both profiles with separate receipts")
+def same_contract(c):
+    assert len(c.requests) == 2 and c.requests[0] == c.requests[1]
+    assert "residual risks" in c.requests[0]["contract"]
+    assert c.default_review["runtime"] == DEFAULT
+    assert c.named_review["runtime"]["model"] == "one-model"
+    assert c.default_review["input_sha256"] != c.named_review["input_sha256"]

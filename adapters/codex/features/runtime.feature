@@ -37,3 +37,7 @@ Feature: Select a text worker without changing project authority
   Scenario: The status reader can inspect the active routing policy
     When a project selects an approved text model for planning
     Then its effective configuration shows both roles and their actual host, provider and model
+
+  Scenario: Selected review profiles retain the baseline role
+    When the legacy reviewer and a configured model review the same task
+    Then the same review contract is dispatched to both profiles with separate receipts

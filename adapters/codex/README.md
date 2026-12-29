@@ -98,3 +98,13 @@ Independent review needs a separate authorized identity when the project require
 History lives in the owner-only controller database. A successful activation records the request and exact receipt. A failed activation retains the previous active selection. A post-activation health check can call `feature-recover PROJECT ENV "reason"` if the project explicitly declares `selection.recovery_compatibility` for its data format. The controller looks for an earlier verified configuration with the same source, policy and data contract, honors explicit off choices and records its recovery decision. The requested preferences remain saved. If no such predecessor exists, the caller sees a blocked recovery and can use the project's separately authorized recovery procedure.
 
 Mark a selectable feature that persists user data with `"stateful": true` in the catalog. This adds the required `state-cycle:<feature>` gate in either selected mode. The trusted driver exercises a disposable store and records four entries in `evidence["state-cycle:<feature>"]`. Each entry carries `enabled`, the same `store` identifier, and the observed `baseline_sha256`. The enabled entries also carry `feature_sha256`. The controller checks that the first enable preserves the existing baseline, the disabled baseline edit survives re-enabling, and the optional data survives the disabled edit. A missing step, changed store or lost edit blocks activation. The controller tests include reopening a real SQLite database at all four boundaries.
+
+### Review routing
+
+The personal controller dispatches every project `review` action through
+`Control.worker` in [control.py](control.py). After host selection it reads
+the installed `manifest.json` for the requested role. Optional guidance is a
+separate input. The default and explicitly granted review profiles share the
+same contract and retain distinct receipts. This applies to project review
+requests only. Matrix attestations and production approvals follow their own
+paths. Installing a new runtime requires separate operator action.
