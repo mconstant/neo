@@ -28,7 +28,8 @@ Feature: A maintainer can trust a retried or interrupted job
   Scenario: Review cannot attest to a revision committed during evaluation
     Given a job allowed to run the synthetic quality checks
     When the worktree advances during independent review
-    Then the new revision has no successful review receipt
+    Then the dispatched independent reviewer must try to falsify the change
+    And the new revision has no successful review receipt
 
   Scenario: A lost controller does not admit a duplicate writer
     Given a job allowed to run the synthetic quality checks

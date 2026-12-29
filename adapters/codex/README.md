@@ -41,7 +41,7 @@ Each Git common directory has an allocation mutex. Trusted configured hooks run 
 
 GNU timeout inherits the task lock, so a controller crash leaves the executing worker's slot reserved until the worker exits. The test terminates a synthetic controller, verifies duplicate work is denied and recovers the job after its bounded child exits. A failed partial Git checkout with inconsistent identity is left reserved for inspection. The controller counts allocation, role and quality attempts, applies per-input retry limits and retains numbered failure receipts for quality and model work.
 
-Quality evidence is pinned to source revision, project, job, effective configuration and adapter inputs. Replaying a successful check returns its original receipt. A receipt describes the original execution; video and traces still follow their retention limit. The shipped pairwise model executes actual Chromium video cases, so it requires browser authorization and effective browser and video controls. A video stop cancels an in-flight model. Model review pins an exact commit on the registered task branch and requires a clean working tree. If the source advances during evaluation, review fails and the maintainer requests a fresh review of the new revision.
+Quality evidence is pinned to source revision, project, job, effective configuration and adapter inputs. Replaying a successful check returns its original receipt. A receipt describes the original execution; video and traces still follow their retention limit. The shipped pairwise model executes actual Chromium video cases, so it requires browser authorization and effective browser and video controls. A video stop cancels an in-flight model. The synthetic scenario checks the dispatched contract and revision binding. It cannot establish model compliance. Every review asks for counterexamples, failure and recovery analysis, and evidence gaps. Treat a blocking finding or missing evidence as an unresolved gate. A text receipt records the review request and response. It cannot approve a PR or authorize a release. Model review pins an exact commit on the registered task branch and requires a clean working tree. If the source advances during evaluation, review fails and the maintainer requests a fresh review of the new revision.
 
 ## Host and model routing
 
@@ -98,3 +98,20 @@ Independent review needs a separate authorized identity when the project require
 History lives in the owner-only controller database. A successful activation records the request and exact receipt. A failed activation retains the previous active selection. A post-activation health check can call `feature-recover PROJECT ENV "reason"` if the project explicitly declares `selection.recovery_compatibility` for its data format. The controller looks for an earlier verified configuration with the same source, policy and data contract, honors explicit off choices and records its recovery decision. The requested preferences remain saved. If no such predecessor exists, the caller sees a blocked recovery and can use the project's separately authorized recovery procedure.
 
 Mark a selectable feature that persists user data with `"stateful": true` in the catalog. This adds the required `state-cycle:<feature>` gate in either selected mode. The trusted driver exercises a disposable store and records four entries in `evidence["state-cycle:<feature>"]`. Each entry carries `enabled`, the same `store` identifier, and the observed `baseline_sha256`. The enabled entries also carry `feature_sha256`. The controller checks that the first enable preserves the existing baseline, the disabled baseline edit survives re-enabling, and the optional data survives the disabled edit. A missing step, changed store or lost edit blocks activation. The controller tests include reopening a real SQLite database at all four boundaries.
+
+### Review routing
+
+The personal controller dispatches every project `review` action through
+`Control.worker` in [control.py](control.py). After host selection it reads
+the installed `manifest.json` for the requested role. Optional guidance is a
+separate input. The default and explicitly granted review profiles share the
+same contract and retain distinct receipts. This applies to project review
+requests only. Matrix attestations and production approvals follow their own
+paths. Installing a new runtime requires separate operator action.
+
+The text reviewer accepts a committed diff of at most 60,000 characters
+from the job base. Plan smaller jobs when changes span multiple components.
+A rejected submission supplies no review evidence. Retain each component's
+base, reviewed revision and disposition, then have an independent reviewer
+check the integrated result and rerun the project's acceptance checks on
+the proposed merge revision. Never truncate the diff to obtain a receipt.
